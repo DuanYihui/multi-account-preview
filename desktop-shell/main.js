@@ -54,6 +54,8 @@ const AUTH_COOKIE_NAMES = new Set(readCsvEnv('ACCOUNT_PREVIEW_AUTH_COOKIES', DEF
 const SHARED_HOST_SUFFIXES = readCsvEnv('ACCOUNT_PREVIEW_SHARED_HOST_SUFFIXES', DEFAULT_SHARED_HOST_SUFFIXES)
   .map((suffix) => suffix.replace(/^\./, '').toLowerCase())
   .filter(Boolean);
+const DEBUG_NETWORK = process.env.ACCOUNT_PREVIEW_DEBUG_NETWORK === '1';
+const debugNetworkSessions = new WeakSet();
 const MOBILE_USER_AGENT_BASE = [
   'Mozilla/5.0 (Linux; Android 12; Pixel 5)',
   'AppleWebKit/537.36 (KHTML, like Gecko)',
@@ -715,6 +717,48 @@ function bridgeableCookies(cookies) {
   });
 }
 
+function cookieHeaderNames(headers = {}) {
+  const cookieHeader = headers.Cookie || headers.cookie || '';
+  return String(cookieHeader)
+    .split(';')
+    .map((item) => item.split('=')[0]?.trim())
+    .filter(Boolean);
+}
+
+function registerNetworkDebug(view) {
+  if (!DEBUG_NETWORK || !view || view.webContents.isDestroyed()) return;
+  const session = view.webContents.session;
+  if (debugNetworkSessions.has(session)) return;
+  debugNetworkSessions.add(session);
+  const filter = {
+    urls: [
+      'http://pfzone.senguo.me:*/proxy/*',
+      'http://pfzone.senguo.me:*/producer-v1/*',
+      'https://pftest.senguo.me/*'
+    ]
+  };
+  session.webRequest.onSendHeaders(filter, (details) => {
+    console.log('[network-debug:send]', {
+      method: details.method,
+      url: details.url,
+      cookieNames: cookieHeaderNames(details.requestHeaders)
+    });
+  });
+  session.webRequest.onBeforeRedirect(filter, (details) => {
+    console.log('[network-debug:redirect]', {
+      statusCode: details.statusCode,
+      url: details.url,
+      redirectURL: details.redirectURL
+    });
+  });
+  session.webRequest.onCompleted(filter, (details) => {
+    console.log('[network-debug:done]', {
+      statusCode: details.statusCode,
+      url: details.url
+    });
+  });
+}
+
 async function setCookieForUrl(session, targetUrl, cookie) {
   const target = new URL(targetUrl);
   const nextCookie = {
@@ -732,6 +776,7 @@ async function setCookieForUrl(session, targetUrl, cookie) {
 
 async function syncAccountCookies(account, page, view) {
   if (!account || !page || !view || view.webContents.isDestroyed()) return false;
+  if (looksLikeLoginPage(view)) return false;
   const sourceUrl = view.webContents.getURL() || page.url;
   if (!sourceUrl) return false;
   try {
@@ -770,7 +815,7 @@ function reloadPeerLoginViewsAfterCookieSync(account, sourceView) {
     if (!view || view.webContents.isDestroyed() || !looksLikeLoginPage(view)) continue;
     if (now - Number(view.lastCookieSyncReloadAt || 0) < 3000) continue;
     view.lastCookieSyncReloadAt = now;
-    view.webContents.reload();
+    view.webContents.loadURL(page.url);
   }
 }
 
@@ -1076,6 +1121,7 @@ function ensureAccountViews() {
       applyMobilePreviewMetrics(view, 1);
     }
     mainWindow.addBrowserView(view);
+    registerNetworkDebug(view);
     if (isMobilePage(page)) primeMobileViewBounds(view);
     views.set(key, view);
 
@@ -1212,6 +1258,7 @@ function createPopupBrowserView(account, page, options = {}) {
   view.pageInfo = page;
   view.cacheKey = key;
   attachView(view);
+  registerNetworkDebug(view);
   views.set(key, view);
   shellState.statuses[key] = {
     title: page.page,
@@ -2345,7 +2392,7 @@ ipcMain.handle('nav', (_event, action) => {
   if (!view) return false;
   if (action === 'back' && view.webContents.canGoBack()) view.webContents.goBack();
   if (action === 'forward' && view.webContents.canGoForward()) view.webContents.goForward();
-  if (action === 'reload') view.webContents.reload();
+  if (action === 'reload') view.webContents.loadURL(view.pageInfo.url);
   if (action === 'home') view.webContents.loadURL(view.pageInfo.url);
   if (action === 'devtools') return toggleEmbeddedDevtools();
   return true;
