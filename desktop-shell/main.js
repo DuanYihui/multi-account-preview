@@ -2392,7 +2392,7 @@ ipcMain.handle('nav', (_event, action) => {
   if (!view) return false;
   if (action === 'back' && view.webContents.canGoBack()) view.webContents.goBack();
   if (action === 'forward' && view.webContents.canGoForward()) view.webContents.goForward();
-  if (action === 'reload') view.webContents.loadURL(view.pageInfo.url);
+  if (action === 'reload') view.webContents.reload();
   if (action === 'home') view.webContents.loadURL(view.pageInfo.url);
   if (action === 'devtools') return toggleEmbeddedDevtools();
   return true;
