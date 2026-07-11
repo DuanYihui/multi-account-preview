@@ -1736,17 +1736,33 @@ function ensureEmbeddedDevtoolsView() {
   return embeddedDevtoolsView;
 }
 
+function hasOpenDevtools() {
+  if (embeddedDevtoolsView && !embeddedDevtoolsView.webContents.isDestroyed()) return true;
+  return Array.from(views.values()).some((view) => (
+    !view.webContents.isDestroyed() && view.webContents.isDevToolsOpened()
+  ));
+}
+
 function closeEmbeddedDevtools(options = {}) {
-  const target = views.get(embeddedDevtoolsTargetKey);
-  if (target && !target.webContents.isDestroyed() && !options.skipCloseTarget && target.webContents.isDevToolsOpened()) {
-    target.webContents.closeDevTools();
-  }
-  if (embeddedDevtoolsView && !embeddedDevtoolsView.webContents.isDestroyed()) {
-    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.removeBrowserView(embeddedDevtoolsView);
-    embeddedDevtoolsView.webContents.destroy();
-  }
+  const devtoolsView = embeddedDevtoolsView;
+  const targetKey = embeddedDevtoolsTargetKey;
+
+  // Clear the tracked target before closing any webContents. Each close can
+  // synchronously emit `devtools-closed`; clearing first keeps those callbacks
+  // from re-entering this cleanup and leaving stacked DevTools views behind.
   embeddedDevtoolsView = null;
   embeddedDevtoolsTargetKey = '';
+
+  for (const [key, view] of views.entries()) {
+    if (view.webContents.isDestroyed()) continue;
+    if (options.skipCloseTarget && key === targetKey) continue;
+    if (view.webContents.isDevToolsOpened()) view.webContents.closeDevTools();
+  }
+
+  if (devtoolsView && !devtoolsView.webContents.isDestroyed()) {
+    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.removeBrowserView(devtoolsView);
+    devtoolsView.webContents.destroy();
+  }
   if (!options.skipLayout) {
     layoutViews();
     emitState();
@@ -1757,11 +1773,15 @@ function toggleEmbeddedDevtools() {
   const view = activeView();
   if (!view || !mainWindow) return false;
   const key = view.cacheKey;
-  if (embeddedDevtoolsView && embeddedDevtoolsTargetKey === key && view.webContents.isDevToolsOpened()) {
+
+  // A click while any DevTools target is open always means "close all". Do
+  // not close an old target and open a new one in the same click, otherwise
+  // stacked targets look like several DevTools layers that must be dismissed.
+  if (hasOpenDevtools()) {
     closeEmbeddedDevtools();
     return true;
   }
-  if (embeddedDevtoolsView) closeEmbeddedDevtools({ skipLayout: true });
+
   const devtoolsView = ensureEmbeddedDevtoolsView();
   embeddedDevtoolsTargetKey = key;
   view.webContents.setDevToolsWebContents(devtoolsView.webContents);
@@ -2157,6 +2177,7 @@ ipcMain.handle('state', () => {
 
 ipcMain.handle('select-env', (_event, envName) => {
   saveCurrentViewState();
+  closeEmbeddedDevtools({ skipLayout: true });
   shellState.selectedEnv = envName;
   const env = currentEnv();
   shellState.selectedAccount = env?.accounts[0]?.account || '';
@@ -2218,6 +2239,7 @@ ipcMain.handle('show-env-menu', (_event, envName) => {
 
 ipcMain.handle('select-account', (_event, accountName) => {
   saveCurrentViewState();
+  closeEmbeddedDevtools({ skipLayout: true });
   shellState.selectedAccount = accountName;
   restoreAccountViewState(currentAccount());
   writeUiState();
