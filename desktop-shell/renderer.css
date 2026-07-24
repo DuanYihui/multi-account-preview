@@ -219,6 +219,40 @@ h2 {
   margin-bottom: 0;
 }
 
+.page-name {
+  width: fit-content;
+  max-width: 100%;
+  border-radius: 5px;
+  cursor: text;
+}
+
+.page-name:hover {
+  color: var(--green);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.page-name-edit {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  height: 30px;
+  margin: -4px 0 5px -4px;
+  padding: 0 5px;
+  border: 1px solid var(--green);
+  border-radius: 5px;
+  background: var(--control);
+  color: var(--ink);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 850;
+  outline: 3px solid var(--focus-ring);
+}
+
+.mobile-page-head .page-name-edit {
+  margin-bottom: 0;
+}
+
 .mobile-metrics-control {
   grid-column: 1 / -1;
   display: grid;
@@ -455,6 +489,35 @@ h2 {
   margin-bottom: 10px;
 }
 
+.code-helper-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 7px;
+}
+
+.code-helper-head h2 {
+  margin: 0;
+}
+
+.code-helper-config {
+  min-width: 52px;
+  height: 30px;
+  border: 1px solid var(--border-soft);
+  border-radius: 7px;
+  background: var(--control-muted);
+  color: var(--green);
+  font: inherit;
+  font-weight: 850;
+  cursor: pointer;
+}
+
+.code-helper-config:hover {
+  border-color: var(--green);
+  background: var(--control);
+}
+
 .helper-card {
   border: 1px solid var(--line);
   border-left: 4px solid var(--amber);
@@ -599,6 +662,7 @@ h2 {
 }
 
 .field input,
+.field textarea,
 .env-page-row input {
   width: 100%;
   min-width: 0;
@@ -612,10 +676,69 @@ h2 {
   outline: none;
 }
 
+.field textarea {
+  min-height: 104px;
+  padding: 10px;
+  resize: vertical;
+  line-height: 1.5;
+}
+
 .field input:focus,
+.field textarea:focus,
 .env-page-row input:focus {
   border-color: var(--green);
   box-shadow: 0 0 0 3px var(--focus-ring);
+}
+
+.redis-settings-panel {
+  width: min(680px, calc(100vw - 48px));
+}
+
+.redis-field-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(150px, 0.45fr);
+  gap: 14px;
+}
+
+.checkbox-field {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.checkbox-field input {
+  width: 18px;
+  height: 18px;
+  accent-color: var(--green);
+}
+
+.config-path,
+.connection-result {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.connection-result {
+  min-height: 20px;
+  font-size: 14px;
+  font-weight: 750;
+}
+
+.connection-result[data-tone="success"] {
+  color: var(--green);
+}
+
+.connection-result[data-tone="error"] {
+  color: var(--red);
+}
+
+.redis-modal-actions button:disabled {
+  cursor: wait;
+  opacity: 0.58;
 }
 
 .env-page-editor {
@@ -794,6 +917,7 @@ body.sidebar-collapsed .suite span:not(.rail-letter),
 body.sidebar-collapsed .account strong,
 body.sidebar-collapsed .account span:not(.rail-letter),
 body.sidebar-collapsed .page strong,
+body.sidebar-collapsed .page-name-edit,
 body.sidebar-collapsed .page span:not(.rail-letter),
 body.sidebar-collapsed .popup-page::before,
 body.sidebar-collapsed .page-close,

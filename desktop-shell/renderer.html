@@ -112,6 +112,56 @@
     </form>
   </div>
 
+  <div id="redisSettings" class="modal-backdrop" hidden>
+    <form id="redisSettingsForm" class="modal-panel redis-settings-panel">
+      <header class="modal-head">
+        <div>
+          <strong>验证码 Redis 配置</strong>
+          <span>用于从 Redis 获取当前手机号对应的登录验证码</span>
+        </div>
+        <button id="closeRedisSettings" type="button" title="关闭">×</button>
+      </header>
+      <div class="redis-field-grid">
+        <label class="field">
+          <span>Redis 地址</span>
+          <input id="redisHostInput" name="host" placeholder="127.0.0.1" autocomplete="off" required>
+        </label>
+        <label class="field">
+          <span>端口</span>
+          <input id="redisPortInput" name="port" type="number" min="1" max="65535" required>
+        </label>
+        <label class="field">
+          <span>数据库</span>
+          <input id="redisDatabaseInput" name="database" type="number" min="0" required>
+        </label>
+        <label class="field">
+          <span>单次最大扫描数量</span>
+          <input id="redisMaxKeysInput" name="maxKeys" type="number" min="1" max="500" required>
+        </label>
+      </div>
+      <label class="field">
+        <span>密码</span>
+        <input id="redisPasswordInput" name="password" type="password" autocomplete="new-password" placeholder="未设置；留空会保留现有密码">
+      </label>
+      <label class="checkbox-field">
+        <input id="redisClearPasswordInput" type="checkbox">
+        <span>清除已保存的密码</span>
+      </label>
+      <label class="field">
+        <span>验证码 Key 匹配规则（每行一个）</span>
+        <textarea id="redisPatternsInput" name="patterns" rows="4" placeholder="pf_verify_code:login:*" required></textarea>
+      </label>
+      <p id="redisConfigPath" class="config-path"></p>
+      <p id="redisTestResult" class="connection-result" role="status"></p>
+      <footer class="modal-actions redis-modal-actions">
+        <button id="testRedisConnection" type="button">测试连接</button>
+        <span></span>
+        <button type="button" id="cancelRedisSettings">取消</button>
+        <button id="saveRedisSettings" type="submit" class="primary">保存并启用</button>
+      </footer>
+    </form>
+  </div>
+
   <script src="./renderer.js"></script>
 </body>
 </html>

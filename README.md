@@ -78,7 +78,7 @@ no	测试环境	默认账号	收银台	https://cashier.example.com	1980	80	1440	
 - `enabled`：`yes` 会显示，`no` 会隐藏。
 - `env`：环境名，比如生产示例、测试示例、本地示例。
 - `account`：账号显示名，可以在界面里双击改名。
-- `page`：窗口名，比如移动端、后台、收银台。
+- `page`：窗口名，比如移动端、后台、收银台；也可以直接点击左侧窗口卡片的名称快速改名。
 - `url`：要打开的页面地址。
 - `x/y/width/height`：画布里的初始位置和尺寸。移动端常用 `375x812`，也可以在左侧窗口卡片里直接改宽高。
 - `profileKey`：Cookie 隔离钥匙。想保留登录态就不要随便改它。
@@ -181,6 +181,7 @@ export ACCOUNT_PREVIEW_AUTH_COOKIES="*"
 
 - `ACCOUNT_PREVIEW_HOME`：本地状态目录，Cookie、界面状态、Electron 数据都放这里。
 - `ACCOUNT_PREVIEW_CONFIG`：账号窗口配置文件。
+- `ACCOUNT_PREVIEW_REDIS_CODE_CONFIG`：验证码 Redis 配置文件；不设置时使用 `~/.redis-code-menubar.json`。
 - `ACCOUNT_PREVIEW_SHARED_HOST_SUFFIXES`：同一套系统的域名后缀。新开页面和 Cookie 桥接会用它判断是不是自家页面。
 - `ACCOUNT_PREVIEW_AUTH_COOKIES`：允许在同账号窗口之间同步的 Cookie 名。默认 `*` 表示同步所有可见 Cookie；也可以改成 `sessionid,sid,token` 这类白名单。
 
@@ -202,7 +203,7 @@ ACCOUNT_PREVIEW_AUTH_COOKIES=*
 
 仍然需要注意：
 
-- Redis 验证码辅助默认读 `~/.redis-code-menubar.json`，兜底端口是 `127.0.0.1:6381`，这是本地开发辅助能力。
+- Redis 验证码辅助可在桌面画布左侧的“验证码助手 → 配置”中设置地址、端口、数据库、密码和 Key 匹配规则；配置保存在 `~/.redis-code-menubar.json`。
 - Electron 内部 API 名为 `accountPreviewShell`，这是 preload 暴露给渲染层的对象名。
 
 ## 注意

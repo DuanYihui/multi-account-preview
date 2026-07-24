@@ -7,7 +7,8 @@ const path = require('path');
 const stateDir = process.env.ACCOUNT_PREVIEW_HOME || path.join(app.getPath('home'), '.account-preview-workbench');
 const configFile = process.env.ACCOUNT_PREVIEW_CONFIG || path.join(stateDir, 'accounts.tsv');
 const uiStateFile = path.join(stateDir, 'ui-state.json');
-const redisCodeConfigFile = path.join(app.getPath('home'), '.redis-code-menubar.json');
+const redisCodeConfigFile = process.env.ACCOUNT_PREVIEW_REDIS_CODE_CONFIG
+  || path.join(app.getPath('home'), '.redis-code-menubar.json');
 const userDataDir = path.join(stateDir, 'electron-shell');
 
 app.setPath('userData', userDataDir);
@@ -992,6 +993,52 @@ function setMobileMetrics(pageName, metrics = {}) {
   return { width, height };
 }
 
+function renamePage(oldName, newName) {
+  const env = currentEnv();
+  const account = currentAccount();
+  const cleanOldName = normalizeLabel(oldName);
+  const cleanNewName = normalizeLabel(newName);
+  if (!env || !account || !cleanOldName) return false;
+  if (!cleanNewName) throw new Error('窗口名称不能为空');
+  if (cleanOldName === cleanNewName) return true;
+
+  const affectedAccounts = env.accounts.filter((item) => item.pages.some((page) => page.page === cleanOldName));
+  if (!affectedAccounts.length) throw new Error(`窗口不存在：${cleanOldName}`);
+  const hasNameConflict = affectedAccounts.some((item) => (
+    item.pages.some((page) => page.page === cleanNewName) ||
+    accountPopupPages(item).some((page) => page.page === cleanNewName)
+  ));
+  if (hasNameConflict) {
+    throw new Error(`窗口名称已存在：${cleanNewName}`);
+  }
+
+  saveCurrentViewState();
+  const rows = readConfigRows().map((row) => {
+    if (row.env !== env.env || row.page !== cleanOldName) return row;
+    return { ...row, page: cleanNewName };
+  });
+  writeConfigRows(rows);
+
+  for (const item of affectedAccounts) {
+    destroyView(viewCacheKey(item, cleanOldName));
+    const viewState = shellState.viewStates[accountCacheKey(item)];
+    if (viewState?.focusedPage === cleanOldName) viewState.focusedPage = cleanNewName;
+    const zoomPrefix = `${env.env}:${item.profileKey || item.account}:`;
+    const oldZoomKey = `${zoomPrefix}${cleanOldName}`;
+    const newZoomKey = `${zoomPrefix}${cleanNewName}`;
+    if (Object.prototype.hasOwnProperty.call(shellState.pageZooms, oldZoomKey)) {
+      shellState.pageZooms[newZoomKey] = shellState.pageZooms[oldZoomKey];
+      delete shellState.pageZooms[oldZoomKey];
+    }
+  }
+
+  refreshEnvironments(env.env, account.account);
+  if (shellState.focusedPage === cleanOldName) shellState.focusedPage = cleanNewName;
+  writeUiState();
+  ensureAccountViews();
+  return true;
+}
+
 function isMobilePage(page) {
   return Boolean(page?.mobileEmulation);
 }
@@ -1273,7 +1320,7 @@ function createPopupBrowserView(account, page, options = {}) {
 
 function isLocalPreviewUrl(url) {
   try {
-    const parsed = new URL(normalizeUrl(url));
+    const parsed = new URL(normalizeEditableUrl(url));
     return parsed.hostname === 'localhost'
       || parsed.hostname === '127.0.0.1'
       || parsed.hostname === '0.0.0.0'
@@ -1491,8 +1538,8 @@ async function fillCodeInput(view, code) {
   `, true);
 }
 
-function readRedisCodeConfig() {
-  const fallback = {
+function defaultRedisCodeConfig() {
+  return {
     host: '127.0.0.1',
     port: 6381,
     database: 0,
@@ -1500,10 +1547,82 @@ function readRedisCodeConfig() {
     patterns: ['pf_verify_code:login:*'],
     maxKeys: 20
   };
+}
+
+function readRedisCodeConfig() {
+  const fallback = defaultRedisCodeConfig();
   try {
-    return { ...fallback, ...JSON.parse(fs.readFileSync(redisCodeConfigFile, 'utf8')) };
+    return normalizeRedisCodeConfig(JSON.parse(fs.readFileSync(redisCodeConfigFile, 'utf8')), fallback);
   } catch (_error) {
     return fallback;
+  }
+}
+
+function normalizeRedisCodeConfig(value = {}, fallback = defaultRedisCodeConfig()) {
+  const host = String(value.host ?? fallback.host ?? '').trim();
+  const port = Number(value.port ?? fallback.port ?? 6381);
+  const database = Number(value.database ?? fallback.database ?? 0);
+  const maxKeys = Number(value.maxKeys ?? fallback.maxKeys ?? 20);
+  const rawPatterns = Array.isArray(value.patterns)
+    ? value.patterns
+    : String(value.patterns ?? '').split(/[\n,]+/);
+  const patterns = rawPatterns.map((item) => String(item).trim()).filter(Boolean);
+
+  if (!host) throw new Error('Redis 地址不能为空');
+  if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('Redis 端口必须是 1-65535 的整数');
+  if (!Number.isInteger(database) || database < 0) throw new Error('Redis 数据库必须是大于等于 0 的整数');
+  if (!Number.isInteger(maxKeys) || maxKeys < 1 || maxKeys > 500) throw new Error('扫描数量必须是 1-500 的整数');
+  if (!patterns.length) throw new Error('至少填写一个验证码 Key 匹配规则');
+
+  return {
+    host,
+    port,
+    database,
+    password: String(value.password ?? fallback.password ?? ''),
+    patterns,
+    maxKeys
+  };
+}
+
+function redisCodeConfigForClient() {
+  const config = readRedisCodeConfig();
+  return {
+    ...config,
+    password: '',
+    hasPassword: Boolean(config.password),
+    configFile: redisCodeConfigFile
+  };
+}
+
+function redisCodeConfigFromPayload(payload = {}) {
+  const current = readRedisCodeConfig();
+  const password = payload.clearPassword
+    ? ''
+    : (String(payload.password || '') || current.password);
+  return normalizeRedisCodeConfig({ ...payload, password }, current);
+}
+
+function writeRedisCodeConfig(payload = {}) {
+  const config = redisCodeConfigFromPayload(payload);
+  fs.mkdirSync(path.dirname(redisCodeConfigFile), { recursive: true });
+  fs.writeFileSync(redisCodeConfigFile, `${JSON.stringify(config, null, 2)}\n`, { mode: 0o600 });
+  fs.chmodSync(redisCodeConfigFile, 0o600);
+  stopAutoFillTimers();
+  ensureAccountViews();
+  return redisCodeConfigForClient();
+}
+
+async function testRedisCodeConfig(payload = {}) {
+  const config = redisCodeConfigFromPayload(payload);
+  const client = new RedisClient(config.host, config.port);
+  await client.connect();
+  try {
+    if (config.password) await client.command(['AUTH', config.password]);
+    await client.command(['SELECT', String(config.database)]);
+    const pong = await client.command(['PING']);
+    return { ok: true, message: `连接成功：${pong || 'PONG'}` };
+  } finally {
+    client.close();
   }
 }
 
@@ -2175,6 +2294,12 @@ ipcMain.handle('state', () => {
   return true;
 });
 
+ipcMain.handle('redis-code-config', () => redisCodeConfigForClient());
+
+ipcMain.handle('save-redis-code-config', (_event, payload) => writeRedisCodeConfig(payload));
+
+ipcMain.handle('test-redis-code-config', (_event, payload) => testRedisCodeConfig(payload));
+
 ipcMain.handle('select-env', (_event, envName) => {
   saveCurrentViewState();
   closeEmbeddedDevtools({ skipLayout: true });
@@ -2351,6 +2476,8 @@ ipcMain.handle('focus-page', (_event, pageName) => {
   layoutViews();
   emitState();
 });
+
+ipcMain.handle('rename-page', (_event, oldName, newName) => renamePage(oldName, newName));
 
 ipcMain.handle('mobile-metrics', (_event, pageName, metrics) => setMobileMetrics(pageName, metrics));
 

@@ -8,6 +8,11 @@ let editingAccountDraft = '';
 let addingAccount = false;
 let addingAccountDraft = '';
 let addingAccountSaving = false;
+let editingPageName = '';
+let editingPageDraft = '';
+let editingPageEnv = '';
+let editingPageAccount = '';
+let renamingPageSaving = false;
 
 const suiteList = document.querySelector('#suiteList');
 const accountList = document.querySelector('#accountList');
@@ -21,6 +26,21 @@ const canvasSurface = document.querySelector('#canvasSurface');
 const previewFrames = document.querySelector('#previewFrames');
 const devtoolsResizer = document.querySelector('#devtoolsResizer');
 const codeHelper = document.querySelector('#codeHelper');
+const redisSettings = document.querySelector('#redisSettings');
+const redisSettingsForm = document.querySelector('#redisSettingsForm');
+const redisHostInput = document.querySelector('#redisHostInput');
+const redisPortInput = document.querySelector('#redisPortInput');
+const redisDatabaseInput = document.querySelector('#redisDatabaseInput');
+const redisMaxKeysInput = document.querySelector('#redisMaxKeysInput');
+const redisPasswordInput = document.querySelector('#redisPasswordInput');
+const redisClearPasswordInput = document.querySelector('#redisClearPasswordInput');
+const redisPatternsInput = document.querySelector('#redisPatternsInput');
+const redisConfigPath = document.querySelector('#redisConfigPath');
+const redisTestResult = document.querySelector('#redisTestResult');
+const testRedisConnectionButton = document.querySelector('#testRedisConnection');
+const saveRedisSettingsButton = document.querySelector('#saveRedisSettings');
+const closeRedisSettingsButton = document.querySelector('#closeRedisSettings');
+const cancelRedisSettingsButton = document.querySelector('#cancelRedisSettings');
 const zoomLevel = document.querySelector('#zoomLevel');
 const zoomPicker = document.querySelector('#zoomPicker');
 const zoomMenuToggle = document.querySelector('#zoomMenuToggle');
@@ -97,25 +117,35 @@ function render() {
     renderAccountList(selectedEnv);
   }
 
-  pageList.innerHTML = (selectedAccount?.pages || [])
-    .filter((page) => page.enabled)
-    .map((page) => {
-    const status = state.statuses[page.page] || {};
-    const active = page.page === state.focusedPage;
-    const disabledText = page.enabled ? '' : '未启用 · ';
-    const autoTone = status.autoCodeTone ? ` auto-${escapeHtml(status.autoCodeTone)}` : '';
-    const mobile = isMobilePage(page);
-    if (mobile) return renderMobilePageCard(page, status, active, disabledText, autoTone);
-    return `
-      <div class="page ${active ? 'active' : ''} ${page.enabled ? '' : 'disabled'} ${page.popup ? 'popup-page' : ''}" data-page="${escapeHtml(page.page)}" title="${escapeHtml(page.page)}" role="button" tabindex="${page.enabled ? '0' : '-1'}" aria-disabled="${page.enabled ? 'false' : 'true'}">
-        <span class="rail-letter">${escapeHtml(firstGlyph(page.page))}</span>
-        <strong>${escapeHtml(page.popup ? (status.title || page.page) : page.page)}</strong>
-        <span>${disabledText}${escapeHtml(status.title || page.url)}</span>
-        <span>${escapeHtml(status.loading ? '加载中' : (status.url || page.url))}</span>
-        ${page.popup ? `<button type="button" class="page-close" data-page="${escapeHtml(page.page)}" title="关闭弹出页">×</button>` : ''}
-      </div>
-    `;
-  }).join('');
+  const editingPageBelongsToSelection = Boolean(
+    editingPageName &&
+    editingPageEnv === selectedEnv?.env &&
+    editingPageAccount === selectedAccount?.account &&
+    selectedAccount?.pages?.some((page) => !page.popup && page.page === editingPageName)
+  );
+  const pageListIsEditing = Boolean(editingPageBelongsToSelection && pageList.querySelector('.page-name-edit'));
+  if (editingPageName && !editingPageBelongsToSelection) resetPageEditing();
+  if (!pageListIsEditing) {
+    pageList.innerHTML = (selectedAccount?.pages || [])
+      .filter((page) => page.enabled)
+      .map((page) => {
+      const status = state.statuses[page.page] || {};
+      const active = page.page === state.focusedPage;
+      const disabledText = page.enabled ? '' : '未启用 · ';
+      const autoTone = status.autoCodeTone ? ` auto-${escapeHtml(status.autoCodeTone)}` : '';
+      const mobile = isMobilePage(page);
+      if (mobile) return renderMobilePageCard(page, status, active, disabledText, autoTone);
+      return `
+        <div class="page ${active ? 'active' : ''} ${page.enabled ? '' : 'disabled'} ${page.popup ? 'popup-page' : ''}" data-page="${escapeHtml(page.page)}" title="${escapeHtml(page.page)}" role="button" tabindex="${page.enabled ? '0' : '-1'}" aria-disabled="${page.enabled ? 'false' : 'true'}">
+          <span class="rail-letter">${escapeHtml(firstGlyph(page.page))}</span>
+          ${renderPageName(page, page.popup ? (status.title || page.page) : page.page)}
+          <span>${disabledText}${escapeHtml(status.title || page.url)}</span>
+          <span>${escapeHtml(status.loading ? '加载中' : (status.url || page.url))}</span>
+          ${page.popup ? `<button type="button" class="page-close" data-page="${escapeHtml(page.page)}" title="关闭弹出页">×</button>` : ''}
+        </div>
+      `;
+    }).join('');
+  }
 
   renderCodeHelper(selectedEnv, selectedAccount);
 
@@ -143,6 +173,48 @@ function render() {
 
   if (!accountListIsEditing) bindAccountListEvents();
 
+  if (!pageListIsEditing) bindPageListEvents();
+
+}
+
+function renderMobilePageCard(page, status, active, disabledText, autoTone) {
+  const url = status.loading ? '加载中' : (status.url || page.url);
+  const viewport = compactViewportInfo(status.viewportInfo);
+  const width = Math.round(Number(page.model?.width || 375));
+  const height = Math.round(Number(page.model?.height || 812));
+  return `
+    <div class="page mobile-page ${active ? 'active' : ''} ${page.enabled ? '' : 'disabled'}" data-page="${escapeHtml(page.page)}" title="${escapeHtml(page.page)}" role="button" tabindex="${page.enabled ? '0' : '-1'}" aria-disabled="${page.enabled ? 'false' : 'true'}">
+      <span class="rail-letter">${escapeHtml(firstGlyph(page.page))}</span>
+      <div class="mobile-page-head">
+        ${renderPageName(page, page.page)}
+      </div>
+      <div class="mobile-metrics-control" data-page="${escapeHtml(page.page)}" aria-label="移动端窗口大小">
+        <input class="mobile-metric-input" data-field="width" value="${escapeHtml(String(width))}" inputmode="numeric" aria-label="移动端窗口宽度" title="移动端窗口宽度">
+        <span class="mobile-metric-sep">×</span>
+        <input class="mobile-metric-input" data-field="height" value="${escapeHtml(String(height))}" inputmode="numeric" aria-label="移动端窗口高度" title="移动端窗口高度">
+        <button type="button" class="mobile-metrics-apply" title="应用移动端窗口大小">应用</button>
+      </div>
+      <div class="mobile-page-main">
+        <span class="page-subtitle">${disabledText}${escapeHtml(status.title || page.url)}</span>
+        <span class="page-url" title="${escapeHtml(url)}">${escapeHtml(url)}</span>
+      </div>
+      <div class="mobile-page-side">
+        ${viewport ? `<span class="viewport-status">${escapeHtml(viewport)}</span>` : ''}
+        ${status.autoCode ? `<span class="auto-status${autoTone}">${escapeHtml(shortAutoCode(status.autoCode))}</span>` : ''}
+      </div>
+    </div>
+  `;
+}
+
+function renderPageName(page, displayName) {
+  if (!page.popup && editingPageName === page.page) {
+    return `<input class="page-name-edit" value="${escapeHtml(editingPageDraft || page.page)}" data-original="${escapeHtml(page.page)}" aria-label="页面名称" ${renamingPageSaving ? 'disabled' : ''}>`;
+  }
+  const editable = page.popup ? '' : ` class="page-name" data-page="${escapeHtml(page.page)}" title="点击修改页面名称"`;
+  return `<strong${editable}>${escapeHtml(displayName)}</strong>`;
+}
+
+function bindPageListEvents() {
   pageList.querySelectorAll('.page').forEach((button) => {
     button.addEventListener('click', () => {
       if (!button.classList.contains('disabled')) window.accountPreviewShell.focusPage(button.dataset.page);
@@ -152,6 +224,39 @@ function render() {
       if (event.key !== 'Enter' && event.key !== ' ') return;
       event.preventDefault();
       window.accountPreviewShell.focusPage(button.dataset.page);
+    });
+  });
+
+  pageList.querySelectorAll('.page-name').forEach((label) => {
+    label.addEventListener('click', (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      startRenamePage(label.dataset.page);
+    });
+  });
+
+  pageList.querySelectorAll('.page-name-edit').forEach((input) => {
+    ['pointerdown', 'click', 'dblclick', 'contextmenu'].forEach((eventName) => {
+      input.addEventListener(eventName, (event) => event.stopPropagation());
+    });
+    input.addEventListener('input', () => {
+      editingPageDraft = input.value;
+    });
+    input.addEventListener('keydown', (event) => {
+      event.stopPropagation();
+      if (event.key === 'Enter') {
+        event.preventDefault();
+        commitRenamePage(input.dataset.original, input.value);
+      }
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        cancelRenamePage();
+      }
+    });
+    input.addEventListener('blur', () => {
+      window.setTimeout(() => {
+        if (editingPageName === input.dataset.original) commitRenamePage(input.dataset.original, input.value);
+      }, 0);
     });
   });
 
@@ -184,36 +289,61 @@ function render() {
       commitMobileMetrics(button.closest('.mobile-metrics-control'));
     });
   });
-
 }
 
-function renderMobilePageCard(page, status, active, disabledText, autoTone) {
-  const url = status.loading ? '加载中' : (status.url || page.url);
-  const viewport = compactViewportInfo(status.viewportInfo);
-  const width = Math.round(Number(page.model?.width || 375));
-  const height = Math.round(Number(page.model?.height || 812));
-  return `
-    <div class="page mobile-page ${active ? 'active' : ''} ${page.enabled ? '' : 'disabled'}" data-page="${escapeHtml(page.page)}" title="${escapeHtml(page.page)}" role="button" tabindex="${page.enabled ? '0' : '-1'}" aria-disabled="${page.enabled ? 'false' : 'true'}">
-      <span class="rail-letter">${escapeHtml(firstGlyph(page.page))}</span>
-      <div class="mobile-page-head">
-        <strong>${escapeHtml(page.page)}</strong>
-      </div>
-      <div class="mobile-metrics-control" data-page="${escapeHtml(page.page)}" aria-label="移动端窗口大小">
-        <input class="mobile-metric-input" data-field="width" value="${escapeHtml(String(width))}" inputmode="numeric" aria-label="移动端窗口宽度" title="移动端窗口宽度">
-        <span class="mobile-metric-sep">×</span>
-        <input class="mobile-metric-input" data-field="height" value="${escapeHtml(String(height))}" inputmode="numeric" aria-label="移动端窗口高度" title="移动端窗口高度">
-        <button type="button" class="mobile-metrics-apply" title="应用移动端窗口大小">应用</button>
-      </div>
-      <div class="mobile-page-main">
-        <span class="page-subtitle">${disabledText}${escapeHtml(status.title || page.url)}</span>
-        <span class="page-url" title="${escapeHtml(url)}">${escapeHtml(url)}</span>
-      </div>
-      <div class="mobile-page-side">
-        ${viewport ? `<span class="viewport-status">${escapeHtml(viewport)}</span>` : ''}
-        ${status.autoCode ? `<span class="auto-status${autoTone}">${escapeHtml(shortAutoCode(status.autoCode))}</span>` : ''}
-      </div>
-    </div>
-  `;
+function startRenamePage(pageName) {
+  const selectedEnv = state?.environments.find((env) => env.env === state.selectedEnv);
+  const selectedAccount = selectedEnv?.accounts?.find((account) => account.account === state.selectedAccount);
+  if (!selectedEnv || !selectedAccount || renamingPageSaving) return;
+  editingPageName = pageName;
+  editingPageDraft = pageName;
+  editingPageEnv = selectedEnv.env;
+  editingPageAccount = selectedAccount.account;
+  render();
+  requestAnimationFrame(() => {
+    const input = pageList.querySelector('.page-name-edit');
+    input?.focus();
+    input?.select();
+  });
+}
+
+function resetPageEditing() {
+  editingPageName = '';
+  editingPageDraft = '';
+  editingPageEnv = '';
+  editingPageAccount = '';
+  renamingPageSaving = false;
+}
+
+function cancelRenamePage() {
+  resetPageEditing();
+  render();
+}
+
+async function commitRenamePage(oldName, nextName) {
+  if (!editingPageName || renamingPageSaving) return;
+  const cleanName = String(nextName || '').trim();
+  if (!cleanName || cleanName === oldName) {
+    cancelRenamePage();
+    return;
+  }
+
+  renamingPageSaving = true;
+  const input = pageList.querySelector('.page-name-edit');
+  if (input) input.disabled = true;
+  try {
+    await window.accountPreviewShell.renamePage(oldName, cleanName);
+    resetPageEditing();
+    render();
+  } catch (error) {
+    renamingPageSaving = false;
+    if (input) {
+      input.disabled = false;
+      input.focus();
+      input.select();
+    }
+    alert(error.message || '页面改名失败');
+  }
 }
 
 function compactViewportInfo(text) {
@@ -419,7 +549,7 @@ function bindAccountListEvents() {
 }
 
 function renderCodeHelper(selectedEnv, selectedAccount) {
-  const mobilePage = selectedAccount?.pages?.find((page) => page.enabled && page.page.includes('移动'));
+  const mobilePage = selectedAccount?.pages?.find((page) => page.enabled && isMobilePage(page));
   const mobileStatus = mobilePage ? (state.statuses[mobilePage.page] || {}) : {};
   const enabled = mobilePage && isLocalPreviewUrl(mobilePage.url);
   const text = enabled
@@ -428,12 +558,16 @@ function renderCodeHelper(selectedEnv, selectedAccount) {
   const tone = enabled ? (mobileStatus.autoCodeTone || 'idle') : 'off';
 
   codeHelper.innerHTML = `
-    <h2>验证码助手</h2>
+    <div class="code-helper-head">
+      <h2>验证码助手</h2>
+      <button type="button" class="code-helper-config">配置</button>
+    </div>
     <div class="helper-card auto-${escapeHtml(tone)}">
       <strong>${enabled ? '本地 Redis 自动填码' : '未启用'}</strong>
       <span>${escapeHtml(text)}</span>
     </div>
   `;
+  codeHelper.querySelector('.code-helper-config')?.addEventListener('click', openRedisSettings);
 }
 
 function isLocalPreviewUrl(url) {
@@ -486,11 +620,94 @@ envSettings.addEventListener('mousedown', (event) => {
 envSettingsForm.addEventListener('submit', saveEnvironmentSettings);
 addEnvPageButton.addEventListener('click', () => addEnvironmentPageRow());
 deleteEnvButton.addEventListener('click', deleteCurrentEnvironment);
+closeRedisSettingsButton.addEventListener('click', closeRedisSettings);
+cancelRedisSettingsButton.addEventListener('click', closeRedisSettings);
+redisSettings.addEventListener('mousedown', (event) => {
+  if (event.target === redisSettings) closeRedisSettings();
+});
+redisSettingsForm.addEventListener('submit', saveRedisSettings);
+testRedisConnectionButton.addEventListener('click', testRedisConnection);
+redisClearPasswordInput.addEventListener('change', () => {
+  redisPasswordInput.disabled = redisClearPasswordInput.checked;
+});
 themeToggle.addEventListener('click', () => {
   theme = theme === 'dark' ? 'light' : 'dark';
   localStorage.setItem('account-preview-canvas-theme', theme);
   applyTheme();
 });
+
+async function openRedisSettings() {
+  setRedisResult('正在读取配置…', 'idle');
+  redisSettings.hidden = false;
+  try {
+    await window.accountPreviewShell.setSettingsOpen(true);
+    const config = await window.accountPreviewShell.getRedisCodeConfig();
+    redisHostInput.value = config.host || '127.0.0.1';
+    redisPortInput.value = String(config.port || 6381);
+    redisDatabaseInput.value = String(config.database ?? 0);
+    redisMaxKeysInput.value = String(config.maxKeys || 20);
+    redisPasswordInput.value = '';
+    redisPasswordInput.placeholder = config.hasPassword ? '已保存密码；留空表示不修改' : '未设置密码';
+    redisPasswordInput.disabled = false;
+    redisClearPasswordInput.checked = false;
+    redisPatternsInput.value = (config.patterns || ['pf_verify_code:login:*']).join('\n');
+    redisConfigPath.textContent = config.configFile ? `配置文件：${config.configFile}` : '';
+    setRedisResult(config.hasPassword ? '已读取配置，密码已安全隐藏' : '已读取配置', 'idle');
+    requestAnimationFrame(() => redisHostInput.focus());
+  } catch (error) {
+    setRedisResult(error.message || '读取配置失败', 'error');
+  }
+}
+
+function closeRedisSettings() {
+  redisSettings.hidden = true;
+  window.accountPreviewShell.setSettingsOpen(false).catch(() => {});
+}
+
+function redisSettingsPayload() {
+  return {
+    host: redisHostInput.value.trim(),
+    port: redisPortInput.value,
+    database: redisDatabaseInput.value,
+    maxKeys: redisMaxKeysInput.value,
+    password: redisPasswordInput.value,
+    clearPassword: redisClearPasswordInput.checked,
+    patterns: redisPatternsInput.value.split(/\n+/).map((item) => item.trim()).filter(Boolean)
+  };
+}
+
+async function testRedisConnection() {
+  testRedisConnectionButton.disabled = true;
+  setRedisResult('正在测试连接…', 'idle');
+  try {
+    const result = await window.accountPreviewShell.testRedisCodeConfig(redisSettingsPayload());
+    setRedisResult(result.message || '连接成功', 'success');
+  } catch (error) {
+    setRedisResult(error.message || '连接失败', 'error');
+  } finally {
+    testRedisConnectionButton.disabled = false;
+  }
+}
+
+async function saveRedisSettings(event) {
+  event.preventDefault();
+  saveRedisSettingsButton.disabled = true;
+  setRedisResult('正在保存配置…', 'idle');
+  try {
+    await window.accountPreviewShell.saveRedisCodeConfig(redisSettingsPayload());
+    setRedisResult('保存成功，验证码助手已重新启动', 'success');
+    window.setTimeout(closeRedisSettings, 500);
+  } catch (error) {
+    setRedisResult(error.message || '保存失败', 'error');
+  } finally {
+    saveRedisSettingsButton.disabled = false;
+  }
+}
+
+function setRedisResult(message, tone) {
+  redisTestResult.textContent = message || '';
+  redisTestResult.dataset.tone = tone || 'idle';
+}
 
 async function addEnvironment() {
   const defaultName = nextEnvironmentName();
