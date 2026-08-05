@@ -1217,7 +1217,6 @@ function bindPageViewEvents(account, page, view, key) {
   view.webContents.on('did-stop-loading', () => {
     if (isMobilePage(page)) {
       view.mobileBootLocked = false;
-      applyMobilePreviewMetrics(view);
       layoutViews();
     }
     shellState.statuses[key] = {
@@ -2059,9 +2058,14 @@ function layoutViews() {
 }
 
 function setVisibleViewBounds(page, view, bounds, zoom) {
-  const rounded = roundBounds(bounds);
+  // A BrowserView's bounds are also its renderer viewport. For mobile pages we
+  // render a scaled-down view on the canvas, so keep the logical viewport
+  // stable by applying the same scale as Chromium zoom.
+  const rounded = roundBounds(bounds, isMobilePage(page) ? 1 : 120, isMobilePage(page) ? 1 : 100);
   if (isMobilePage(page)) {
+    view.previewHidden = false;
     const viewport = mobileViewport(page);
+    const mobilePreviewZoom = Math.max(0.25, Math.min(3.2, rounded.width / viewport.width));
     const emulationKey = `${viewport.width}x${viewport.height}@${normalizeDeviceScaleFactor(page.deviceScaleFactor)}`;
     if (view.lastMobileEmulationKey !== emulationKey) {
       applyMobileEmulation(view, page);
@@ -2069,26 +2073,28 @@ function setVisibleViewBounds(page, view, bounds, zoom) {
     }
     if (view.mobileBootLocked) {
       primeMobileViewBounds(view);
-    } else if (!sameBounds(view.lastBounds, rounded)) {
-      view.setBounds(rounded);
-      view.lastBounds = rounded;
-      queueMobileRemSync(view, view.cacheKey);
-    }
-    if (!sameBounds(view.lastMetricBounds, rounded) || view.lastMobileScale !== zoom) {
-      applyMobilePreviewMetrics(view, zoom);
-      queueViewMetrics(currentAccount(), page, view, view.cacheKey);
-      view.lastMetricBounds = rounded;
-      view.lastMobileScale = zoom;
+    } else {
+      if (!sameBounds(view.lastBounds, rounded)) {
+        view.setBounds(rounded);
+        view.lastBounds = rounded;
+        queueMobileRemSync(view, view.cacheKey);
+      }
+      if (!sameBounds(view.lastMetricBounds, rounded) || view.lastMobileScale !== mobilePreviewZoom) {
+        applyMobilePreviewMetrics(view, mobilePreviewZoom);
+        queueViewMetrics(currentAccount(), page, view, view.cacheKey);
+        view.lastMetricBounds = rounded;
+        view.lastMobileScale = mobilePreviewZoom;
+      }
     }
   } else {
     if (!sameBounds(view.lastBounds, rounded)) {
       view.setBounds(rounded);
       view.lastBounds = rounded;
     }
-    if (view.lastZoom !== zoom) {
-      applyPreviewZoom(view, zoom);
-      view.lastZoom = zoom;
-    }
+    // Chromium stores zoom by origin in the shared account session. Applying
+    // a thumbnail scale to the backend would therefore overwrite the mobile
+    // page's zoom when both pages are served from the same host.
+    view.lastZoom = zoom;
   }
   shellState.viewFrames.push({
     page: page.page,
@@ -2099,10 +2105,14 @@ function setVisibleViewBounds(page, view, bounds, zoom) {
 }
 
 function hideView(view) {
-  view.setBounds({ x: -10000, y: -10000, width: 120, height: 100 });
+  view.previewHidden = true;
+  cancelMobileViewTasks(view);
+  const viewport = isMobilePage(view.pageInfo) ? mobileViewport(view.pageInfo) : { width: 120, height: 100 };
+  view.setBounds({ x: -10000, y: -10000, width: viewport.width, height: viewport.height });
   view.lastBounds = null;
   view.lastMetricBounds = null;
-  applyPreviewZoom(view, 1);
+  view.lastMobileScale = null;
+  if (isMobilePage(view.pageInfo)) applyPreviewZoom(view, 1);
 }
 
 function activeView() {
@@ -2124,16 +2134,19 @@ function applyPreviewZoom(view, zoom) {
   view.webContents.setZoomFactor(safeZoom);
 }
 
-function applyMobilePreviewMetrics(view) {
+function applyMobilePreviewMetrics(view, zoom = 1) {
   if (!view || view.webContents.isDestroyed()) return;
+  const safeZoom = Math.max(0.25, Math.min(3.2, Number(zoom || 1)));
+  view.webContents.setZoomFactor(safeZoom);
 }
 
 function primeMobileViewBounds(view) {
+  const viewport = view.mobileViewport || MOBILE_VIEWPORT;
   view.setBounds({
     x: -10000,
     y: -10000,
-    width: MOBILE_VIEWPORT.width,
-    height: MOBILE_VIEWPORT.height
+    width: viewport.width,
+    height: viewport.height
   });
   view.lastBounds = null;
   view.lastMetricBounds = null;
@@ -2147,20 +2160,21 @@ function sameBounds(a, b) {
 }
 
 function queueMobileRemSync(view, cacheKey) {
-  if (!view || view.webContents.isDestroyed()) return;
+  if (!view || view.webContents.isDestroyed() || view.previewHidden) return;
   const key = cacheKey || view.cacheKey;
   if (!key) return;
   const existing = mobileRemTimers.get(key);
   if (existing) clearTimeout(existing);
   const timer = setTimeout(() => {
     mobileRemTimers.delete(key);
+    if (view.previewHidden) return;
     syncMobileRem(view);
   }, 80);
   mobileRemTimers.set(key, timer);
 }
 
 function syncMobileRem(view) {
-  if (!view || view.webContents.isDestroyed()) return;
+  if (!view || view.webContents.isDestroyed() || view.previewHidden) return;
   view.webContents.executeJavaScript(`(() => {
     const html = document.documentElement;
     const width = html.clientWidth || window.innerWidth || 0;
@@ -2192,19 +2206,20 @@ function syncMobileRem(view) {
 }
 
 function queueViewMetrics(account, page, view, cacheKey) {
-  if (!account || !isMobilePage(page) || !view || view.webContents.isDestroyed()) return;
+  if (!account || !isMobilePage(page) || !view || view.webContents.isDestroyed() || view.previewHidden) return;
   const key = cacheKey || viewCacheKey(account, page.page);
   const existing = metricsTimers.get(key);
   if (existing) clearTimeout(existing);
   const timer = setTimeout(() => {
     metricsTimers.delete(key);
+    if (view.previewHidden) return;
     collectViewMetrics(account, page, view, key);
   }, 180);
   metricsTimers.set(key, timer);
 }
 
 function collectViewMetrics(account, page, view, cacheKey) {
-  if (!account || !isMobilePage(page) || !view || view.webContents.isDestroyed()) return;
+  if (!account || !isMobilePage(page) || !view || view.webContents.isDestroyed() || view.previewHidden) return;
   view.webContents.executeJavaScript(`(() => ({
     innerWidth: Math.round(window.innerWidth || 0),
     innerHeight: Math.round(window.innerHeight || 0),
@@ -2213,6 +2228,7 @@ function collectViewMetrics(account, page, view, cacheKey) {
     visualHeight: Math.round(window.visualViewport?.height || 0),
     visualScale: Number((window.visualViewport?.scale || 1).toFixed(2))
   }))()`, true).then((metrics) => {
+    if (view.previewHidden) return;
     const zoom = Number(view.webContents.getZoomFactor() || 1).toFixed(2);
     const visual = metrics.visualWidth && metrics.visualHeight
       ? ` · 可视 ${metrics.visualWidth}x${metrics.visualHeight}`
@@ -2224,6 +2240,17 @@ function collectViewMetrics(account, page, view, cacheKey) {
     };
     emitState();
   }).catch(() => {});
+}
+
+function cancelMobileViewTasks(view) {
+  const key = view?.cacheKey;
+  if (!key) return;
+  const metricsTimer = metricsTimers.get(key);
+  if (metricsTimer) clearTimeout(metricsTimer);
+  metricsTimers.delete(key);
+  const remTimer = mobileRemTimers.get(key);
+  if (remTimer) clearTimeout(remTimer);
+  mobileRemTimers.delete(key);
 }
 
 function clampGroupOffset(offset, size, areaStart, areaSize) {
@@ -2247,12 +2274,12 @@ function clampBoundsToArea(bounds, area) {
   };
 }
 
-function roundBounds(bounds) {
+function roundBounds(bounds, minWidth = 120, minHeight = 100) {
   return {
     x: Math.round(bounds.x),
     y: Math.round(bounds.y),
-    width: Math.max(120, Math.round(bounds.width)),
-    height: Math.max(100, Math.round(bounds.height))
+    width: Math.max(minWidth, Math.round(bounds.width)),
+    height: Math.max(minHeight, Math.round(bounds.height))
   };
 }
 
