@@ -34,5 +34,6 @@ contextBridge.exposeInMainWorld('accountPreviewShell', {
   setCamera: (camera) => ipcRenderer.invoke('canvas-camera', camera),
   setDevtoolsWidth: (width) => ipcRenderer.invoke('devtools-width', width),
   showZoomMenu: () => ipcRenderer.invoke('show-zoom-menu'),
+  navigateTo: (url) => ipcRenderer.invoke('navigate-to', url),
   nav: (action) => ipcRenderer.invoke('nav', action)
 });

@@ -41,6 +41,7 @@ const testRedisConnectionButton = document.querySelector('#testRedisConnection')
 const saveRedisSettingsButton = document.querySelector('#saveRedisSettings');
 const closeRedisSettingsButton = document.querySelector('#closeRedisSettings');
 const cancelRedisSettingsButton = document.querySelector('#cancelRedisSettings');
+const addressInput = document.querySelector('#addressInput');
 const zoomLevel = document.querySelector('#zoomLevel');
 const zoomPicker = document.querySelector('#zoomPicker');
 const zoomMenuToggle = document.querySelector('#zoomMenuToggle');
@@ -92,6 +93,7 @@ function render() {
   updateThemeButton();
   currentTitle.textContent = selectedEnv && selectedAccount ? `${selectedEnv.env} · ${selectedAccount.account}` : '未选择';
   currentMode.textContent = state.mode === 'focus' ? `大预览：${state.focusedPage || ''} · ${zoomPercent}%` : `总览 · ${zoomPercent}%`;
+  syncAddressInput(selectedAccount);
   if (document.activeElement !== zoomLevel) syncZoomInput();
   configFile.textContent = state.configFile || '';
   renderPreviewFrames();
@@ -175,6 +177,19 @@ function render() {
 
   if (!pageListIsEditing) bindPageListEvents();
 
+}
+
+function syncAddressInput(selectedAccount) {
+  if (document.activeElement === addressInput) return;
+  const focusedPage = (selectedAccount?.pages || []).find((page) => page.page === state.focusedPage)
+    || selectedAccount?.pages?.find((page) => page.enabled);
+  const status = focusedPage ? (state.statuses[focusedPage.page] || {}) : {};
+  addressInput.value = status.url || focusedPage?.url || '';
+}
+
+function currentSelectedAccount() {
+  return (state?.environments || []).find((env) => env.env === state.selectedEnv)
+    ?.accounts?.find((account) => account.account === state.selectedAccount);
 }
 
 function renderMobilePageCard(page, status, active, disabledText, autoTone) {
@@ -608,6 +623,27 @@ document.querySelector('#reload').addEventListener('click', () => window.account
 document.querySelector('#home').addEventListener('click', () => window.accountPreviewShell.nav('home'));
 document.querySelector('#overview').addEventListener('click', () => window.accountPreviewShell.overview());
 document.querySelector('#devtools').addEventListener('click', () => window.accountPreviewShell.nav('devtools'));
+addressInput.addEventListener('focus', () => addressInput.select());
+addressInput.addEventListener('keydown', async (event) => {
+  if (event.key === 'Escape') {
+    event.preventDefault();
+    event.stopPropagation();
+    addressInput.blur();
+    syncAddressInput(currentSelectedAccount());
+    return;
+  }
+  if (event.key !== 'Enter') return;
+  event.preventDefault();
+  const url = addressInput.value.trim();
+  if (!url) return;
+  try {
+    await window.accountPreviewShell.navigateTo(url);
+    addressInput.blur();
+    syncAddressInput(currentSelectedAccount());
+  } catch (error) {
+    alert(error.message || '地址无法打开，请检查后重试');
+  }
+});
 toggleSidebar.addEventListener('click', () => window.accountPreviewShell.toggleSidebar());
 previewFullscreenButton.addEventListener('click', () => setPreviewFullscreen(!state?.previewFullscreen));
 addAccountButton.addEventListener('click', startAddAccount);
@@ -1081,6 +1117,11 @@ canvasSurface.addEventListener('pointerup', (event) => {
 });
 
 window.addEventListener('keydown', (event) => {
+  if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'l') {
+    event.preventDefault();
+    addressInput.focus();
+    return;
+  }
   if (event.key === 'Escape' && state?.previewFullscreen) {
     setPreviewFullscreen(false);
     return;

@@ -47,10 +47,14 @@
 
   <main class="stage">
     <header class="toolbar">
-      <div>
+      <div class="toolbar-context">
         <strong id="currentTitle">测试环境</strong>
         <span id="currentMode">总览</span>
       </div>
+      <label class="address-bar" for="addressInput">
+        <span class="sr-only">当前页面地址</span>
+        <input id="addressInput" type="text" inputmode="url" autocomplete="off" spellcheck="false" placeholder="输入地址后按回车打开" aria-label="当前页面地址">
+      </label>
       <div class="tool-actions">
         <button id="back" title="后退">‹</button>
         <button id="forward" title="前进">›</button>

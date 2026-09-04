@@ -2563,6 +2563,32 @@ ipcMain.handle('show-zoom-menu', () => {
   return true;
 });
 
+ipcMain.handle('navigate-to', async (_event, value) => {
+  const view = activeView();
+  if (!view || view.webContents.isDestroyed()) return false;
+  let url;
+  try {
+    url = normalizeEditableUrl(value);
+  } catch (_error) {
+    throw new Error('请输入有效的网址');
+  }
+  if (!url) throw new Error('请输入网址');
+  if (!/^https?:\/\//i.test(url)) throw new Error('仅支持打开 http 或 https 地址');
+
+  shellState.statuses[view.cacheKey] = {
+    ...(shellState.statuses[view.cacheKey] || {}),
+    url,
+    loading: true
+  };
+  emitState();
+  try {
+    await view.webContents.loadURL(url);
+    return true;
+  } catch (_error) {
+    throw new Error('地址无法打开，请检查后重试');
+  }
+});
+
 ipcMain.handle('nav', (_event, action) => {
   const view = activeView();
   if (!view) return false;
