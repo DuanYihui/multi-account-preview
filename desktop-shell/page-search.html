@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>页面搜索</title>
+  <link rel="stylesheet" href="./page-search.css">
+</head>
+<body>
+  <form class="page-search" role="search">
+    <input id="searchInput" type="search" placeholder="搜索当前页面" aria-label="搜索当前页面" autocomplete="off">
+    <span id="searchCount" class="search-count" role="status" aria-live="polite">0/0</span>
+    <button id="previousMatch" type="button" title="上一个匹配项" aria-label="上一个匹配项">↑</button>
+    <button id="nextMatch" type="submit" title="下一个匹配项" aria-label="下一个匹配项">↓</button>
+    <button id="closeSearch" type="button" title="关闭搜索" aria-label="关闭搜索">×</button>
+  </form>
+  <script src="./page-search.js"></script>
+</body>
+</html>

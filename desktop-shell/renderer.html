@@ -33,13 +33,16 @@
     </section>
 
     <section>
-      <h2>当前窗口</h2>
+      <div class="page-section-head">
+        <h2>当前窗口</h2>
+        <span>拖动 ⠿ 排序</span>
+      </div>
       <div id="codeHelper" class="code-helper"></div>
       <div id="pageList" class="page-list"></div>
     </section>
 
     <section class="note">
-      <p>同一个环境账号里的移动端、后台、收银台共用一份浏览器存储；不同账号互相隔离。</p>
+      <p>浏览器存储按账号和页面来源隔离；端口不同会分别保存 Cookie，并需要分别登录。</p>
       <p id="configFile"></p>
     </section>
     </div>
@@ -47,10 +50,14 @@
 
   <main class="stage">
     <header class="toolbar">
-      <div>
+      <div class="toolbar-context">
         <strong id="currentTitle">测试环境</strong>
         <span id="currentMode">总览</span>
       </div>
+      <form id="addressBar" class="address-bar" title="当前页面地址；回车打开输入地址，仅修改当前会话">
+        <span class="address-bar-icon" aria-hidden="true">⌁</span>
+        <input id="currentUrl" type="text" inputmode="url" spellcheck="false" autocomplete="off" aria-label="当前页面地址" placeholder="当前页面地址">
+      </form>
       <div class="tool-actions">
         <button id="back" title="后退">‹</button>
         <button id="forward" title="前进">›</button>

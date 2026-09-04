@@ -3,6 +3,7 @@ const http = require('http');
 const fs = require('fs');
 const path = require('path');
 const { execFile, spawn } = require('child_process');
+const { sessionScopeKey } = require('./desktop-shell/session-scope');
 
 const toolDir = __dirname;
 const stateDir = process.env.ACCOUNT_PREVIEW_HOME || path.join(process.env.HOME, '.account-preview-workbench');
@@ -172,12 +173,18 @@ async function handleApi(req, res) {
     if (req.method === 'GET' && req.url === '/api/state') {
       const text = readConfigText();
       const rows = parseConfig(text);
-      const suites = groupedSuites(rows).map((suite) => ({
-        ...suite,
-        profile: slugify(suite.profileKey || suite.suite),
-        profilePath: path.join(profileDir, slugify(suite.profileKey || suite.suite)),
-        profileExists: fs.existsSync(path.join(profileDir, slugify(suite.profileKey || suite.suite)))
-      }));
+      const suites = groupedSuites(rows).map((suite) => {
+        const profiles = Array.from(new Set(suite.pages.map((page) => (
+          slugify(sessionScopeKey(suite.profileKey || suite.suite, page.url))
+        ))));
+        return {
+          ...suite,
+          profiles,
+          profile: profiles.length === 1 ? profiles[0] : `${profiles.length} 个来源会话`,
+          profilePaths: profiles.map((profile) => path.join(profileDir, profile)),
+          profileExists: profiles.some((profile) => fs.existsSync(path.join(profileDir, profile)))
+        };
+      });
       json(res, 200, { configFile, stateDir, text, suites });
       return;
     }

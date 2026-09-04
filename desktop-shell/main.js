@@ -3,6 +3,13 @@ const crypto = require('crypto');
 const fs = require('fs');
 const net = require('net');
 const path = require('path');
+const {
+  duplicateEnvironmentPageRows,
+  nextDuplicatePageName,
+  removeEnvironmentPageRows
+} = require('./page-duplicate');
+const { reorderAccountPageRows } = require('./page-order');
+const { sameSessionScope, sessionScopeKey } = require('./session-scope');
 
 const stateDir = process.env.ACCOUNT_PREVIEW_HOME || path.join(app.getPath('home'), '.account-preview-workbench');
 const configFile = process.env.ACCOUNT_PREVIEW_CONFIG || path.join(stateDir, 'accounts.tsv');
@@ -33,6 +40,9 @@ const shellState = {
 
 let mainWindow;
 const views = new Map();
+const pageSearchState = { view: null, requestId: null };
+let pageSearchOverlayView = null;
+let pageSearchOverlayLoaded = false;
 let embeddedDevtoolsView = null;
 let embeddedDevtoolsTargetKey = '';
 let embeddedDevtoolsWidth = 720;
@@ -41,10 +51,12 @@ const autoFillTimers = new Map();
 const metricsTimers = new Map();
 const mobileRemTimers = new Map();
 const MOBILE_VIEWPORT = { width: 375, height: 812, deviceScaleFactor: 2 };
-const DESKTOP_VIEWPORT = { width: 1440, height: 820 };
+const DESKTOP_VIEWPORT = { width: 1920, height: 1080 };
 const SIDEBAR_WIDTH = 280;
 const SIDEBAR_COLLAPSED_WIDTH = 64;
 const TOOLBAR_HEIGHT = 72;
+const PAGE_SEARCH_OVERLAY_WIDTH = 320;
+const PAGE_SEARCH_OVERLAY_HEIGHT = 40;
 const DEVTOOLS_GAP = 12;
 const DEVTOOLS_MIN_WIDTH = 420;
 const DEVTOOLS_MAX_WIDTH = 980;
@@ -210,7 +222,6 @@ function readEnvironments() {
         env: row.env,
         account: row.account,
         profileKey: row.profileKey,
-        partition: `persist:${slugify(row.profileKey)}`,
         enabled: false,
         pages: []
       };
@@ -592,6 +603,10 @@ function viewCacheKey(account, pageName) {
   return `${accountCacheKey(account)}\t${pageName}`;
 }
 
+function pagePartition(account, page) {
+  return `persist:${slugify(sessionScopeKey(account?.profileKey || account?.account, page?.url))}`;
+}
+
 function currentStatusMap() {
   const account = currentAccount();
   const statuses = {};
@@ -656,27 +671,6 @@ function isSharedHost(hostname) {
   return SHARED_HOST_SUFFIXES.some((suffix) => host === suffix || host.endsWith(`.${suffix}`));
 }
 
-function hostFamily(hostname) {
-  const host = String(hostname || '').toLowerCase();
-  if (!host || host === 'localhost' || /^\d+\.\d+\.\d+\.\d+$/.test(host) || host.includes(':')) return host;
-  const parts = host.split('.').filter(Boolean);
-  if (parts.length <= 2) return host;
-  const secondLevelTlds = new Set(['com', 'net', 'org', 'gov', 'edu', 'co']);
-  const suffixSize = secondLevelTlds.has(parts.at(-2)) && parts.length >= 3 ? 3 : 2;
-  return parts.slice(-suffixSize).join('.');
-}
-
-function sameAccountHostFamily(sourceHostname, targetHostname) {
-  const sourceHost = String(sourceHostname || '').toLowerCase();
-  const targetHost = String(targetHostname || '').toLowerCase();
-  if (!sourceHost || !targetHost) return false;
-  if (sourceHost === targetHost) return true;
-  if (isSharedHost(sourceHost) && isSharedHost(targetHost)) return true;
-  const sourceFamily = hostFamily(sourceHost);
-  const targetFamily = hostFamily(targetHost);
-  return sourceFamily && sourceFamily === targetFamily;
-}
-
 function shouldOpenInWorkbench(targetUrl, openerUrl) {
   try {
     const target = new URL(targetUrl);
@@ -692,14 +686,7 @@ function shouldOpenInWorkbench(targetUrl, openerUrl) {
 }
 
 function sameCookieBridgeFamily(sourceUrl, targetUrl) {
-  try {
-    const source = new URL(sourceUrl);
-    const target = new URL(targetUrl);
-    if (!['http:', 'https:'].includes(source.protocol) || !['http:', 'https:'].includes(target.protocol)) return false;
-    return sameAccountHostFamily(source.hostname, target.hostname);
-  } catch (_error) {
-    return false;
-  }
+  return sameSessionScope(sourceUrl, targetUrl);
 }
 
 function cookieBridgeTargets(account, sourceUrl) {
@@ -1039,6 +1026,79 @@ function renamePage(oldName, newName) {
   return true;
 }
 
+function duplicatePage(pageName) {
+  const env = currentEnv();
+  const account = currentAccount();
+  const sourcePageName = normalizeLabel(pageName);
+  const sourcePage = account?.pages?.find((page) => !page.popup && page.page === sourcePageName);
+  if (!env || !account || !sourcePage) throw new Error(`窗口不存在：${sourcePageName}`);
+
+  const existingPageNames = env.accounts.flatMap((item) => [
+    ...item.pages.map((page) => page.page),
+    ...accountPopupPages(item).map((page) => page.page)
+  ]);
+  const duplicatePageName = nextDuplicatePageName(existingPageNames, sourcePageName);
+
+  saveCurrentViewState();
+  const rows = duplicateEnvironmentPageRows(readConfigRows(), env.env, sourcePageName, duplicatePageName);
+  writeConfigRows(rows);
+  refreshEnvironments(env.env, account.account);
+  shellState.focusedPage = duplicatePageName;
+  shellState.mode = 'focus';
+  saveCurrentViewState();
+  ensureAccountViews();
+  return duplicatePageName;
+}
+
+function removePage(pageName) {
+  const env = currentEnv();
+  const account = currentAccount();
+  const sourcePageName = normalizeLabel(pageName);
+  const sourcePage = account?.pages?.find((page) => !page.popup && page.page === sourcePageName);
+  if (!env || !account || !sourcePage) throw new Error(`窗口不存在：${sourcePageName}`);
+
+  saveCurrentViewState();
+  const rows = removeEnvironmentPageRows(readConfigRows(), env.env, sourcePageName);
+  for (const item of env.accounts) {
+    destroyView(viewCacheKey(item, sourcePageName));
+    const viewState = shellState.viewStates[accountCacheKey(item)];
+    if (viewState?.focusedPage === sourcePageName) {
+      viewState.focusedPage = '';
+      viewState.mode = 'overview';
+    }
+    delete shellState.pageZooms[`${env.env}:${item.profileKey || item.account}:${sourcePageName}`];
+  }
+  writeConfigRows(rows);
+  refreshEnvironments(env.env, account.account);
+  restoreAccountViewState(currentAccount());
+  writeUiState();
+  ensureAccountViews();
+  return true;
+}
+
+function reorderAccountPages(pageNames) {
+  const env = currentEnv();
+  const account = currentAccount();
+  if (!env || !account) throw new Error('当前没有可排序的窗口');
+
+  const configuredNames = new Set(account.pages.filter((page) => !page.popup).map((page) => page.page));
+  const orderedNames = [];
+  for (const value of Array.isArray(pageNames) ? pageNames : []) {
+    const pageName = normalizeLabel(value);
+    if (!pageName || orderedNames.includes(pageName)) continue;
+    if (!configuredNames.has(pageName)) throw new Error(`窗口不存在：${pageName}`);
+    orderedNames.push(pageName);
+  }
+  if (!orderedNames.length) throw new Error('请提供需要保存的窗口顺序');
+
+  const rows = reorderAccountPageRows(readConfigRows(), env.env, account.account, orderedNames);
+  writeConfigRows(rows);
+  refreshEnvironments(env.env, account.account);
+  layoutViews();
+  emitState();
+  return orderedNames;
+}
+
 function isMobilePage(page) {
   return Boolean(page?.mobileEmulation);
 }
@@ -1111,6 +1171,7 @@ function createWindow() {
   });
   mainWindow.on('resize', () => {
     layoutViews();
+    layoutPageSearchOverlay();
     emitState();
   });
   mainWindow.on('closed', () => {
@@ -1123,6 +1184,8 @@ function createWindow() {
     mobileRemTimers.clear();
     for (const view of views.values()) view.webContents.destroy();
     views.clear();
+    if (pageSearchOverlayView && !pageSearchOverlayView.webContents.isDestroyed()) pageSearchOverlayView.webContents.destroy();
+    pageSearchOverlayView = null;
     mainWindow = null;
   });
 }
@@ -1153,7 +1216,7 @@ function ensureAccountViews() {
 
     const view = new BrowserView({
       webPreferences: {
-        partition: account.partition,
+        partition: pagePartition(account, page),
         nodeIntegration: false,
         contextIsolation: true,
         sandbox: true
@@ -1189,6 +1252,27 @@ function ensureAccountViews() {
 }
 
 function bindPageViewEvents(account, page, view, key) {
+  view.webContents.on('before-input-event', (event, input) => {
+    const keyName = String(input.key || '').toLowerCase();
+    if (shellState.previewFullscreen && keyName === 'escape') {
+      event.preventDefault();
+      shellState.previewFullscreen = false;
+      layoutViews();
+      emitState();
+      return;
+    }
+    if (!(input.control || input.meta) || keyName !== 'f') return;
+    event.preventDefault();
+    openPageSearchOverlay();
+  });
+  view.webContents.on('found-in-page', (_event, result) => {
+    if (pageSearchState.view !== view || pageSearchState.requestId !== result.requestId) return;
+    if (!pageSearchOverlayView || pageSearchOverlayView.webContents.isDestroyed()) return;
+    pageSearchOverlayView.webContents.send('page-search-result', {
+      activeMatchOrdinal: result.activeMatchOrdinal,
+      matches: result.matches
+    });
+  });
   view.webContents.on('focus', () => {
     if (shellState.focusedPage === page.page && shellState.mode === 'focus') return;
     shellState.focusedPage = page.page;
@@ -1275,7 +1359,7 @@ function bindPageViewEvents(account, page, view, key) {
       outlivesOpener: true,
       overrideBrowserWindowOptions: {
         webPreferences: {
-          partition: account.partition,
+          partition: pagePartition(account, popupPage),
           nodeIntegration: false,
           contextIsolation: true,
           sandbox: true
@@ -1294,7 +1378,7 @@ function createPopupBrowserView(account, page, options = {}) {
     : new BrowserView({
       webPreferences: {
         ...((options && options.webPreferences) || {}),
-        partition: account.partition,
+        partition: pagePartition(account, page),
         nodeIntegration: false,
         contextIsolation: true,
         sandbox: true
@@ -1785,6 +1869,16 @@ function parseRedisReply(buffer, index) {
 }
 
 function baseCanvasRect() {
+  if (shellState.previewFullscreen) {
+    if (!mainWindow) return { x: 0, y: 0, width: 1000, height: 760 };
+    const [width, height] = mainWindow.getContentSize();
+    return {
+      x: 0,
+      y: 0,
+      width: Math.max(1, width),
+      height: Math.max(1, height)
+    };
+  }
   const side = sidebarWidth();
   if (!mainWindow) return { x: side + 20, y: TOOLBAR_HEIGHT + 10, width: 1000, height: 760 };
   const [width, height] = mainWindow.getContentSize();
@@ -1794,6 +1888,63 @@ function baseCanvasRect() {
     width: Math.max(360, width - side - 44),
     height: Math.max(320, height - TOOLBAR_HEIGHT - 34)
   };
+}
+
+function pageSearchOverlayBounds() {
+  const [width] = mainWindow?.getContentSize() || [1100];
+  return {
+    x: Math.max(sidebarWidth() + 12, width - PAGE_SEARCH_OVERLAY_WIDTH - 20),
+    y: TOOLBAR_HEIGHT + 12,
+    width: Math.min(PAGE_SEARCH_OVERLAY_WIDTH, Math.max(300, width - sidebarWidth() - 24)),
+    height: PAGE_SEARCH_OVERLAY_HEIGHT
+  };
+}
+
+function ensurePageSearchOverlay() {
+  if (pageSearchOverlayView && !pageSearchOverlayView.webContents.isDestroyed()) return pageSearchOverlayView;
+  pageSearchOverlayLoaded = false;
+  pageSearchOverlayView = new BrowserView({
+    webPreferences: {
+      preload: path.join(__dirname, 'page-search-preload.js'),
+      nodeIntegration: false,
+      contextIsolation: true,
+      sandbox: true
+    }
+  });
+  mainWindow.addBrowserView(pageSearchOverlayView);
+  pageSearchOverlayView.webContents.once('did-finish-load', () => {
+    pageSearchOverlayLoaded = true;
+    pageSearchOverlayView.webContents.send('page-search-focus');
+  });
+  pageSearchOverlayView.webContents.loadFile(path.join(__dirname, 'page-search.html'));
+  return pageSearchOverlayView;
+}
+
+function openPageSearchOverlay() {
+  if (!mainWindow || mainWindow.isDestroyed()) return false;
+  const overlay = ensurePageSearchOverlay();
+  overlay.setBounds(pageSearchOverlayBounds());
+  mainWindow.setTopBrowserView(overlay);
+  if (pageSearchOverlayLoaded) {
+    overlay.webContents.send('page-search-focus');
+    overlay.webContents.focus();
+  }
+  return true;
+}
+
+function closePageSearchOverlay() {
+  stopFindingInPage();
+  if (!pageSearchOverlayView || pageSearchOverlayView.webContents.isDestroyed()) return;
+  pageSearchOverlayView.setBounds({ x: -10000, y: -10000, width: PAGE_SEARCH_OVERLAY_WIDTH, height: PAGE_SEARCH_OVERLAY_HEIGHT });
+  pageSearchOverlayView.webContents.send('page-search-reset');
+}
+
+function layoutPageSearchOverlay() {
+  if (!pageSearchOverlayView || pageSearchOverlayView.webContents.isDestroyed()) return;
+  const bounds = pageSearchOverlayView.getBounds();
+  if (bounds.x < 0) return;
+  pageSearchOverlayView.setBounds(pageSearchOverlayBounds());
+  if (mainWindow && !mainWindow.isDestroyed()) mainWindow.setTopBrowserView(pageSearchOverlayView);
 }
 
 function devtoolsPanelWidth(rect) {
@@ -2091,10 +2242,14 @@ function setVisibleViewBounds(page, view, bounds, zoom) {
       view.setBounds(rounded);
       view.lastBounds = rounded;
     }
-    // Chromium stores zoom by origin in the shared account session. Applying
-    // a thumbnail scale to the backend would therefore overwrite the mobile
-    // page's zoom when both pages are served from the same host.
-    view.lastZoom = zoom;
+    // Keep a desktop page's layout viewport independent from the scaled
+    // preview bounds. Otherwise responsive pages see the thumbnail width and
+    // collapse their desktop columns before being enlarged on the canvas.
+    const desktopPreviewZoom = Math.max(0.25, Math.min(1.6, Number(zoom || 1)));
+    if (view.lastZoom !== desktopPreviewZoom) {
+      applyPreviewZoom(view, desktopPreviewZoom);
+      view.lastZoom = desktopPreviewZoom;
+    }
   }
   shellState.viewFrames.push({
     page: page.page,
@@ -2127,6 +2282,51 @@ function activeView() {
     if (view) return view;
   }
   return null;
+}
+
+function navigateActiveView(rawUrl) {
+  const view = activeView();
+  if (!view || view.webContents.isDestroyed()) throw new Error('当前没有可导航的窗口');
+  let url;
+  try {
+    url = normalizeEditableUrl(rawUrl);
+  } catch (_error) {
+    throw new Error('请输入有效的网页地址');
+  }
+  const parsed = new URL(url);
+  if (!['http:', 'https:'].includes(parsed.protocol)) throw new Error('仅支持 HTTP 或 HTTPS 地址');
+  view.webContents.loadURL(parsed.toString()).catch(() => {});
+  return { url: parsed.toString() };
+}
+
+function findInActivePage(text, options = {}) {
+  const query = String(text || '').trim();
+  if (!query) {
+    stopFindingInPage();
+    return { activeMatchOrdinal: 0, matches: 0 };
+  }
+  const view = activeView();
+  if (!view || view.webContents.isDestroyed()) return { activeMatchOrdinal: 0, matches: 0 };
+  if (pageSearchState.view && pageSearchState.view !== view && !pageSearchState.view.webContents.isDestroyed()) {
+    pageSearchState.view.webContents.stopFindInPage('clearSelection');
+  }
+  const requestId = view.webContents.findInPage(query, {
+    forward: options.forward !== false,
+    findNext: Boolean(options.findNext),
+    matchCase: false
+  });
+  pageSearchState.view = view;
+  pageSearchState.requestId = requestId;
+  pageSearchState.query = query;
+  return { requestId };
+}
+
+function stopFindingInPage() {
+  const view = pageSearchState.view;
+  if (view && !view.webContents.isDestroyed()) view.webContents.stopFindInPage('clearSelection');
+  pageSearchState.view = null;
+  pageSearchState.requestId = null;
+  pageSearchState.query = '';
 }
 
 function applyPreviewZoom(view, zoom) {
@@ -2346,10 +2546,22 @@ ipcMain.handle('delete-env', (_event, name) => deleteEnvironment(name));
 
 ipcMain.handle('settings-open', (_event, open) => {
   shellState.settingsOpen = Boolean(open);
+  if (shellState.settingsOpen) closePageSearchOverlay();
   layoutViews();
   emitState();
   return shellState.settingsOpen;
 });
+
+ipcMain.handle('page-search-open', () => openPageSearchOverlay());
+
+ipcMain.on('page-search-query', (_event, text) => findInActivePage(text));
+
+ipcMain.on('page-search-navigate', (_event, forward) => {
+  const query = pageSearchState.query || '';
+  if (query) findInActivePage(query, { findNext: true, forward: Boolean(forward) });
+});
+
+ipcMain.on('page-search-close', () => closePageSearchOverlay());
 
 ipcMain.handle('show-env-menu', (_event, envName) => {
   const cleanName = normalizeLabel(envName || shellState.selectedEnv);
@@ -2496,6 +2708,50 @@ ipcMain.handle('show-account-menu', (_event, accountName) => {
   return true;
 });
 
+ipcMain.handle('show-page-menu', (_event, pageName) => {
+  const account = currentAccount();
+  const cleanName = normalizeLabel(pageName);
+  const page = account?.pages?.find((item) => !item.popup && item.page === cleanName);
+  if (!mainWindow || !account || !page) return false;
+
+  const menu = Menu.buildFromTemplate([
+    {
+      label: '复制窗口',
+      click: () => {
+        try {
+          duplicatePage(cleanName);
+        } catch (error) {
+          dialog.showErrorBox('复制窗口失败', error.message || String(error));
+        }
+      }
+    },
+    { type: 'separator' },
+    {
+      label: '移除窗口',
+      enabled: account.pages.filter((item) => !item.popup).length > 1,
+      click: () => {
+        const choice = dialog.showMessageBoxSync(mainWindow, {
+          type: 'warning',
+          buttons: ['移除', '取消'],
+          defaultId: 1,
+          cancelId: 1,
+          title: '移除窗口',
+          message: `移除窗口「${cleanName}」？`,
+          detail: '会从当前环境的所有账号中移除此窗口。其他窗口和环境不受影响。'
+        });
+        if (choice !== 0) return;
+        try {
+          removePage(cleanName);
+        } catch (error) {
+          dialog.showErrorBox('移除窗口失败', error.message || String(error));
+        }
+      }
+    }
+  ]);
+  menu.popup({ window: mainWindow });
+  return true;
+});
+
 ipcMain.handle('focus-page', (_event, pageName) => {
   shellState.focusedPage = pageName;
   shellState.mode = 'focus';
@@ -2505,6 +2761,8 @@ ipcMain.handle('focus-page', (_event, pageName) => {
 });
 
 ipcMain.handle('rename-page', (_event, oldName, newName) => renamePage(oldName, newName));
+
+ipcMain.handle('reorder-pages', (_event, pageNames) => reorderAccountPages(pageNames));
 
 ipcMain.handle('mobile-metrics', (_event, pageName, metrics) => setMobileMetrics(pageName, metrics));
 
@@ -2562,6 +2820,8 @@ ipcMain.handle('show-zoom-menu', () => {
   menu.popup({ window: mainWindow });
   return true;
 });
+
+ipcMain.handle('navigate-to-url', (_event, url) => navigateActiveView(url));
 
 ipcMain.handle('nav', (_event, action) => {
   const view = activeView();

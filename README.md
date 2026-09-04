@@ -1,8 +1,8 @@
 # 多账号预览工作台
 
-这个工具用来同时预览多套账号的登录状态。每个“环境 + 账号”都有自己的浏览器存储；同一账号里的移动端、后台、收银台共用 Cookie，不同账号之间隔离。
+这个工具用来同时预览多套账号的登录状态。浏览器存储按“环境账号 + 页面来源（协议、域名、端口）”隔离；同账号、同来源的窗口共享 Cookie，任一项不同都会隔离。
 
-可以把它理解成一个专门放浏览器小窗口的工作台：每个账号是一套餐具，移动端、后台、收银台可以在同一套餐具里共享登录态；不同账号用不同餐具，不会互相串味。
+例如 `http://pfzone.senguo.me:3009` 和 `http://pfzone.senguo.me:3010` 会使用两套独立登录态，Cookie、LocalStorage、IndexedDB 都不会互相串用。
 
 ## 快速交给别人使用
 
@@ -81,7 +81,7 @@ no	测试环境	默认账号	收银台	https://cashier.example.com	1980	80	1440	
 - `page`：窗口名，比如移动端、后台、收银台；也可以直接点击左侧窗口卡片的名称快速改名。
 - `url`：要打开的页面地址。
 - `x/y/width/height`：画布里的初始位置和尺寸。移动端常用 `375x812`，也可以在左侧窗口卡片里直接改宽高。
-- `profileKey`：Cookie 隔离钥匙。想保留登录态就不要随便改它。
+- `profileKey`：账号隔离钥匙，会与页面来源共同生成浏览器会话。想保留登录态就不要随便改它。
 - `userAgent`：保留字段，普通使用留空即可。
 - `deviceScaleFactor`：保留字段，当前界面不再暴露 DPR 设置。
 - `mobileEmulation`：是否按移动端窗口处理。`yes` 会在左侧卡片显示宽高设置；`no` 按普通后台窗口处理。
@@ -104,7 +104,7 @@ no	测试环境	默认账号	收银台	https://cashier.example.com	1980	80	1440	
 
 - 页面 URL：正式、测试、本地、预览环境分别是什么地址。
 - 共享域名后缀：例如 `example.com`，用于判断哪些新开页面还留在工作台里。
-- 登录 Cookie 名：例如 `sessionid`、`sid`、`token`，用于新开页面需要补登录态时桥接。
+- 登录 Cookie 名：例如 `sessionid`、`sid`、`token`，仅用于同来源弹出页的兼容处理，不会跨协议、域名或端口桥接。
 
 ## 启动方式
 
@@ -182,8 +182,8 @@ export ACCOUNT_PREVIEW_AUTH_COOKIES="*"
 - `ACCOUNT_PREVIEW_HOME`：本地状态目录，Cookie、界面状态、Electron 数据都放这里。
 - `ACCOUNT_PREVIEW_CONFIG`：账号窗口配置文件。
 - `ACCOUNT_PREVIEW_REDIS_CODE_CONFIG`：验证码 Redis 配置文件；不设置时使用 `~/.redis-code-menubar.json`。
-- `ACCOUNT_PREVIEW_SHARED_HOST_SUFFIXES`：同一套系统的域名后缀。新开页面和 Cookie 桥接会用它判断是不是自家页面。
-- `ACCOUNT_PREVIEW_AUTH_COOKIES`：允许在同账号窗口之间同步的 Cookie 名。默认 `*` 表示同步所有可见 Cookie；也可以改成 `sessionid,sid,token` 这类白名单。
+- `ACCOUNT_PREVIEW_SHARED_HOST_SUFFIXES`：同一套系统的域名后缀，用于判断新开页面是否留在工作台中；不影响浏览器存储隔离。
+- `ACCOUNT_PREVIEW_AUTH_COOKIES`：允许在同来源弹出页兼容处理中读取的 Cookie 名。默认 `*` 表示所有可见 Cookie；不会跨协议、域名或端口同步。
 
 默认值：
 
@@ -197,8 +197,8 @@ ACCOUNT_PREVIEW_AUTH_COOKIES=*
 已经改成可配置：
 
 - 新开页面留在工作台里的域名后缀：通过 `ACCOUNT_PREVIEW_SHARED_HOST_SUFFIXES` 改。
-- 新开页面登录态桥接的 Cookie 名：通过 `ACCOUNT_PREVIEW_AUTH_COOKIES` 改。
-- 同一个环境账号内的移动端、后台、收银台会自动同步同组域名 Cookie；`m.example.com` 和 `admin.example.com` 会按 `example.com` 自动识别为同组。
+- 新开页面同来源登录态兼容的 Cookie 名：通过 `ACCOUNT_PREVIEW_AUTH_COOKIES` 改。
+- 会话隔离固定按“账号 + 页面来源”执行；`m.example.com` 与 `admin.example.com`、`3009` 与 `3010` 都使用不同会话，不自动桥接 Cookie。
 - 首次启动默认配置：已改成 `example.com` 通用示例。
 
 仍然需要注意：
@@ -208,9 +208,9 @@ ACCOUNT_PREVIEW_AUTH_COOKIES=*
 
 ## 注意
 
-- 第一次打开每个环境账号时，需要分别登录一次。
+- 第一次打开每个环境账号下的每个页面来源时，需要分别登录一次。
 - 默认生成的 `example.com` 页面只是占位模板；如果看到 `ERR_CONNECTION_CLOSED` 或页面加载失败，先把 `~/.account-preview-workbench/accounts.tsv` 里的 URL 改成自己的系统地址。
-- 后面再次启动时，会继续使用各自 profile 里的 Cookie。
+- 后面再次启动时，会继续使用各账号、各页面来源 profile 里的 Cookie。
 - 这个工具的 Chrome 脚本模式默认使用独立 `user-data-dir`，不会改你当前 Chrome 主 profile。
 - 桌面画布壳子使用 Electron Chromium 视图，不是 iframe；首次使用需要在壳子里重新登录一次，之后 Cookie 保存在 `~/.account-preview-workbench/electron-shell`。
 - 如果目标网站限制多端登录，同一账号多窗口可能仍会被服务端踢下线；不同账号一般不受这个问题影响。

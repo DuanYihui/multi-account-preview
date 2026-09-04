@@ -13,6 +13,8 @@ let editingPageDraft = '';
 let editingPageEnv = '';
 let editingPageAccount = '';
 let renamingPageSaving = false;
+let draggedPageName = '';
+let pageOrderSaving = false;
 
 const suiteList = document.querySelector('#suiteList');
 const accountList = document.querySelector('#accountList');
@@ -21,6 +23,8 @@ const addEnvButton = document.querySelector('#addEnv');
 const pageList = document.querySelector('#pageList');
 const currentTitle = document.querySelector('#currentTitle');
 const currentMode = document.querySelector('#currentMode');
+const addressBar = document.querySelector('#addressBar');
+const currentUrl = document.querySelector('#currentUrl');
 const configFile = document.querySelector('#configFile');
 const canvasSurface = document.querySelector('#canvasSurface');
 const previewFrames = document.querySelector('#previewFrames');
@@ -88,17 +92,18 @@ function render() {
   toggleSidebar.textContent = state.sidebarCollapsed ? '›' : '‹';
   toggleSidebar.title = state.sidebarCollapsed ? '展开侧栏' : '收起侧栏';
   previewFullscreenButton.textContent = state.previewFullscreen ? '退出' : '全屏';
-  previewFullscreenButton.title = state.previewFullscreen ? '退出右侧画布全屏' : '当前预览铺满右侧画布';
+  previewFullscreenButton.title = state.previewFullscreen ? '退出全屏（Esc）' : '隐藏侧栏和工具栏，全屏预览当前画面';
   updateThemeButton();
   currentTitle.textContent = selectedEnv && selectedAccount ? `${selectedEnv.env} · ${selectedAccount.account}` : '未选择';
   currentMode.textContent = state.mode === 'focus' ? `大预览：${state.focusedPage || ''} · ${zoomPercent}%` : `总览 · ${zoomPercent}%`;
   if (document.activeElement !== zoomLevel) syncZoomInput();
+  syncAddressBar(selectedAccount);
   configFile.textContent = state.configFile || '';
   renderPreviewFrames();
 
   suiteList.innerHTML = state.environments.map((env) => `
     <button class="suite ${env.env === state.selectedEnv ? 'active' : ''}" data-env="${escapeHtml(env.env)}" title="${escapeHtml(env.env)}">
-      <span class="rail-letter">${escapeHtml(firstGlyph(env.env))}</span>
+      <span class="rail-letter">${escapeHtml(env.env)}</span>
       <strong>${escapeHtml(env.env)}</strong>
       <span>${env.accounts.filter((account) => account.enabled).length} 个账号</span>
     </button>
@@ -124,21 +129,28 @@ function render() {
     selectedAccount?.pages?.some((page) => !page.popup && page.page === editingPageName)
   );
   const pageListIsEditing = Boolean(editingPageBelongsToSelection && pageList.querySelector('.page-name-edit'));
+  const pageListIsSorting = Boolean(draggedPageName && pageList.querySelector('.page-order-handle'));
   if (editingPageName && !editingPageBelongsToSelection) resetPageEditing();
-  if (!pageListIsEditing) {
-    pageList.innerHTML = (selectedAccount?.pages || [])
-      .filter((page) => page.enabled)
+  if (!pageListIsEditing && !pageListIsSorting) {
+    const visiblePages = (selectedAccount?.pages || []).filter((page) => page.enabled);
+    pageList.innerHTML = visiblePages
       .map((page) => {
       const status = state.statuses[page.page] || {};
       const active = page.page === state.focusedPage;
       const disabledText = page.enabled ? '' : '未启用 · ';
       const autoTone = status.autoCodeTone ? ` auto-${escapeHtml(status.autoCodeTone)}` : '';
       const mobile = isMobilePage(page);
-      if (mobile) return renderMobilePageCard(page, status, active, disabledText, autoTone);
+      const orderControls = page.popup
+        ? ''
+        : renderPageOrderControls(page);
+      if (mobile) return renderMobilePageCard(page, status, active, disabledText, autoTone, orderControls);
       return `
         <div class="page ${active ? 'active' : ''} ${page.enabled ? '' : 'disabled'} ${page.popup ? 'popup-page' : ''}" data-page="${escapeHtml(page.page)}" title="${escapeHtml(page.page)}" role="button" tabindex="${page.enabled ? '0' : '-1'}" aria-disabled="${page.enabled ? 'false' : 'true'}">
-          <span class="rail-letter">${escapeHtml(firstGlyph(page.page))}</span>
-          ${renderPageName(page, page.popup ? (status.title || page.page) : page.page)}
+          <span class="rail-letter">${escapeHtml(page.page)}</span>
+          <div class="page-card-head">
+            ${renderPageName(page, page.popup ? (status.title || page.page) : page.page)}
+            ${orderControls}
+          </div>
           <span>${disabledText}${escapeHtml(status.title || page.url)}</span>
           <span>${escapeHtml(status.loading ? '加载中' : (status.url || page.url))}</span>
           ${page.popup ? `<button type="button" class="page-close" data-page="${escapeHtml(page.page)}" title="关闭弹出页">×</button>` : ''}
@@ -173,20 +185,21 @@ function render() {
 
   if (!accountListIsEditing) bindAccountListEvents();
 
-  if (!pageListIsEditing) bindPageListEvents();
+  if (!pageListIsEditing && !pageListIsSorting) bindPageListEvents();
 
 }
 
-function renderMobilePageCard(page, status, active, disabledText, autoTone) {
+function renderMobilePageCard(page, status, active, disabledText, autoTone, orderControls) {
   const url = status.loading ? '加载中' : (status.url || page.url);
   const viewport = compactViewportInfo(status.viewportInfo);
   const width = Math.round(Number(page.model?.width || 375));
   const height = Math.round(Number(page.model?.height || 812));
   return `
     <div class="page mobile-page ${active ? 'active' : ''} ${page.enabled ? '' : 'disabled'}" data-page="${escapeHtml(page.page)}" title="${escapeHtml(page.page)}" role="button" tabindex="${page.enabled ? '0' : '-1'}" aria-disabled="${page.enabled ? 'false' : 'true'}">
-      <span class="rail-letter">${escapeHtml(firstGlyph(page.page))}</span>
+      <span class="rail-letter">移动端</span>
       <div class="mobile-page-head">
         ${renderPageName(page, page.page)}
+        ${orderControls}
       </div>
       <div class="mobile-metrics-control" data-page="${escapeHtml(page.page)}" aria-label="移动端窗口大小">
         <input class="mobile-metric-input" data-field="width" value="${escapeHtml(String(width))}" inputmode="numeric" aria-label="移动端窗口宽度" title="移动端窗口宽度">
@@ -206,6 +219,15 @@ function renderMobilePageCard(page, status, active, disabledText, autoTone) {
   `;
 }
 
+function renderPageOrderControls(page) {
+  const pageName = escapeHtml(page.page);
+  return `
+    <div class="page-order-controls" aria-label="调整「${pageName}」的位置">
+      <button type="button" class="page-order-handle" data-page="${pageName}" draggable="true" title="拖动调整位置" aria-label="拖动「${pageName}」调整位置">⠿</button>
+    </div>
+  `;
+}
+
 function renderPageName(page, displayName) {
   if (!page.popup && editingPageName === page.page) {
     return `<input class="page-name-edit" value="${escapeHtml(editingPageDraft || page.page)}" data-original="${escapeHtml(page.page)}" aria-label="页面名称" ${renamingPageSaving ? 'disabled' : ''}>`;
@@ -218,6 +240,13 @@ function bindPageListEvents() {
   pageList.querySelectorAll('.page').forEach((button) => {
     button.addEventListener('click', () => {
       if (!button.classList.contains('disabled')) window.accountPreviewShell.focusPage(button.dataset.page);
+    });
+    button.addEventListener('contextmenu', (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      if (!button.classList.contains('popup-page')) {
+        window.accountPreviewShell.showPageMenu(button.dataset.page);
+      }
     });
     button.addEventListener('keydown', (event) => {
       if (button.classList.contains('disabled')) return;
@@ -289,6 +318,92 @@ function bindPageListEvents() {
       commitMobileMetrics(button.closest('.mobile-metrics-control'));
     });
   });
+
+  bindPageOrderEvents();
+}
+
+function selectedSortablePageNames() {
+  const selectedEnv = state?.environments.find((env) => env.env === state.selectedEnv);
+  const selectedAccount = selectedEnv?.accounts?.find((account) => account.account === state.selectedAccount);
+  return (selectedAccount?.pages || [])
+    .filter((page) => page.enabled && !page.popup)
+    .map((page) => page.page);
+}
+
+function bindPageOrderEvents() {
+  pageList.querySelectorAll('.page-order-controls button').forEach((button) => {
+    ['pointerdown', 'click', 'dblclick'].forEach((eventName) => {
+      button.addEventListener(eventName, (event) => event.stopPropagation());
+    });
+  });
+
+  pageList.querySelectorAll('.page-order-handle').forEach((handle) => {
+    handle.addEventListener('dragstart', (event) => {
+      if (pageOrderSaving) {
+        event.preventDefault();
+        return;
+      }
+      draggedPageName = handle.dataset.page;
+      event.dataTransfer.effectAllowed = 'move';
+      event.dataTransfer.setData('text/plain', draggedPageName);
+      requestAnimationFrame(() => handle.closest('.page')?.classList.add('dragging'));
+    });
+    handle.addEventListener('dragend', finishPageDrag);
+  });
+
+  pageList.querySelectorAll('.page:not(.popup-page)').forEach((card) => {
+    card.addEventListener('dragover', (event) => {
+      if (!draggedPageName || card.dataset.page === draggedPageName) return;
+      event.preventDefault();
+      event.dataTransfer.dropEffect = 'move';
+      clearPageDropIndicators();
+      const before = event.clientY < card.getBoundingClientRect().top + card.offsetHeight / 2;
+      card.classList.add(before ? 'drag-before' : 'drag-after');
+    });
+    card.addEventListener('drop', (event) => {
+      if (!draggedPageName || card.dataset.page === draggedPageName) return;
+      event.preventDefault();
+      event.stopPropagation();
+      const before = event.clientY < card.getBoundingClientRect().top + card.offsetHeight / 2;
+      const names = selectedSortablePageNames().filter((name) => name !== draggedPageName);
+      const targetIndex = names.indexOf(card.dataset.page);
+      if (targetIndex < 0) {
+        finishPageDrag();
+        return;
+      }
+      names.splice(targetIndex + (before ? 0 : 1), 0, draggedPageName);
+      const nextOrder = [...names];
+      finishPageDrag();
+      savePageOrder(nextOrder);
+    });
+  });
+}
+
+function clearPageDropIndicators() {
+  pageList.querySelectorAll('.drag-before, .drag-after').forEach((card) => {
+    card.classList.remove('drag-before', 'drag-after');
+  });
+}
+
+function finishPageDrag() {
+  draggedPageName = '';
+  clearPageDropIndicators();
+  pageList.querySelectorAll('.page.dragging').forEach((card) => card.classList.remove('dragging'));
+}
+
+async function savePageOrder(pageNames) {
+  if (pageOrderSaving) return;
+  pageOrderSaving = true;
+  pageList.classList.add('saving-order');
+  try {
+    await window.accountPreviewShell.reorderPages(pageNames);
+  } catch (error) {
+    alert(error.message || '保存窗口顺序失败');
+  } finally {
+    pageOrderSaving = false;
+    pageList.classList.remove('saving-order');
+    render();
+  }
 }
 
 function startRenamePage(pageName) {
@@ -445,7 +560,7 @@ function renderAccountList(selectedEnv) {
     const editing = account.account === editingAccountName;
     return `
     <div class="account ${account.account === state.selectedAccount ? 'active' : ''}" data-account="${escapeHtml(account.account)}" title="${escapeHtml(account.account)}" role="button" tabindex="0">
-      <span class="rail-letter">${escapeHtml(firstGlyph(account.account))}</span>
+      <span class="rail-letter">${escapeHtml(account.account)}</span>
       ${editing
         ? `<input class="account-edit" value="${escapeHtml(editingAccountDraft || account.account)}" data-original="${escapeHtml(account.account)}" aria-label="账号名称">`
         : `<strong class="account-name" title="双击改名，回车保存">${escapeHtml(account.account)}</strong>`}
@@ -589,9 +704,13 @@ function normalizeDisplayUrl(url) {
   return `https://${raw}`;
 }
 
-function firstGlyph(value) {
-  return Array.from(String(value ?? '').trim())[0] || '?';
+function syncAddressBar(selectedAccount) {
+  const focusedPage = selectedAccount?.pages?.find((page) => page.page === state.focusedPage);
+  const url = state.statuses?.[state.focusedPage]?.url || focusedPage?.url || '';
+  currentUrl.disabled = !url;
+  if (document.activeElement !== currentUrl) currentUrl.value = url;
 }
+
 
 function escapeHtml(value) {
   return String(value ?? '')
@@ -609,6 +728,21 @@ document.querySelector('#home').addEventListener('click', () => window.accountPr
 document.querySelector('#overview').addEventListener('click', () => window.accountPreviewShell.overview());
 document.querySelector('#devtools').addEventListener('click', () => window.accountPreviewShell.nav('devtools'));
 toggleSidebar.addEventListener('click', () => window.accountPreviewShell.toggleSidebar());
+addressBar.addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const url = currentUrl.value.trim();
+  if (!url) return;
+  currentUrl.setCustomValidity('');
+  try {
+    const result = await window.accountPreviewShell.navigateToUrl(url);
+    currentUrl.value = result.url;
+    currentUrl.blur();
+  } catch (error) {
+    currentUrl.setCustomValidity(error.message || '无法打开该地址');
+    currentUrl.reportValidity();
+  }
+});
+currentUrl.addEventListener('input', () => currentUrl.setCustomValidity(''));
 previewFullscreenButton.addEventListener('click', () => setPreviewFullscreen(!state?.previewFullscreen));
 addAccountButton.addEventListener('click', startAddAccount);
 addEnvButton.addEventListener('click', addEnvironment);
@@ -1081,6 +1215,11 @@ canvasSurface.addEventListener('pointerup', (event) => {
 });
 
 window.addEventListener('keydown', (event) => {
+  if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'f') {
+    event.preventDefault();
+    window.accountPreviewShell.openPageSearch();
+    return;
+  }
   if (event.key === 'Escape' && state?.previewFullscreen) {
     setPreviewFullscreen(false);
     return;

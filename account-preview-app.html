@@ -258,7 +258,7 @@
     <header>
       <section>
         <h1>Cookie 账号控制台</h1>
-        <p class="lead">这里选择的不是 Cookie 明文，而是一个独立浏览器 profile。同一环境账号里的移动端和 Web 端共用登录状态，不同账号互相隔离。</p>
+        <p class="lead">这里选择的不是 Cookie 明文。浏览器 profile 按账号和页面来源隔离；协议、域名或端口不同都需要分别登录。</p>
       </section>
       <div class="top-actions">
         <button id="launchAll">打开全部启用账号</button>
@@ -299,7 +299,7 @@
           <div class="panel">
             <h2>怎么理解</h2>
             <div class="page-list">
-              <div class="page-row">同一个环境账号就是同一套 Cookie。比如 测试示例/默认账号 的移动端和后台共用 profile。</div>
+              <div class="page-row">同一账号、同一协议、域名和端口会共用 Cookie；端口不同会使用独立 profile。</div>
               <div class="page-row">不同账号会用不同 user-data-dir，所以 默认账号/账号2/账号3 不会互相顶号。</div>
               <div class="page-row">账号名称可以改，底层 profileKey 不变时，原来的登录态会继续保留。</div>
               <div class="page-row">这里不展示 Cookie 明文，避免登录凭证被复制、截图或误传。</div>
@@ -391,7 +391,7 @@
         setStatus('先选择一个环境账号', true);
         return;
       }
-      const ok = confirm(`清掉「${selectedSuite}」的登录态？这个操作会删除它的独立 profile。`);
+      const ok = confirm(`清掉「${selectedSuite}」的登录态？这个操作会删除它在各页面来源下的独立 profile。`);
       if (!ok) return;
       const result = await api('/api/reset', {
         method: 'POST',

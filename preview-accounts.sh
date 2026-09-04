@@ -135,8 +135,9 @@ open_one() {
   local width="$7"
   local height="$8"
   local profile_key="$9"
-  local slug
-  slug="$(slugify "$profile_key")"
+  local profile_scope slug
+  profile_scope="$(node -e 'const { sessionScopeKey } = require(process.argv[1]); process.stdout.write(sessionScopeKey(process.argv[2], process.argv[3]));' "$TOOL_DIR/desktop-shell/session-scope.js" "$profile_key" "$url")"
+  slug="$(slugify "$profile_scope")"
 
   mkdir -p "$PROFILE_DIR/$slug"
 
@@ -149,7 +150,7 @@ open_one() {
     --window-position="$x,$y" \
     --window-size="$width,$height"
 
-  echo "Opened [$env / $account / $page] with shared account profile: $PROFILE_DIR/$slug"
+  echo "Opened [$env / $account / $page] with isolated origin profile: $PROFILE_DIR/$slug"
 }
 
 start_accounts() {
@@ -292,15 +293,23 @@ reset_account() {
   fi
 
   local found=0
-  while IFS=$'\t' read -r _enabled env account _page _url _x _y _width _height profile_key; do
+  local seen_file
+  seen_file="$(mktemp)"
+  while IFS=$'\t' read -r _enabled env account _page url _x _y _width _height profile_key; do
     [[ "$target" == "$env/$account" ]] || continue
     found=1
-    local slug
-    slug="$(slugify "$profile_key")"
+    local profile_scope slug
+    profile_scope="$(node -e 'const { sessionScopeKey } = require(process.argv[1]); process.stdout.write(sessionScopeKey(process.argv[2], process.argv[3]));' "$TOOL_DIR/desktop-shell/session-scope.js" "$profile_key" "$url")"
+    slug="$(slugify "$profile_scope")"
+    if grep -Fxq "$slug" "$seen_file"; then
+      continue
+    fi
+    printf '%s\n' "$slug" >> "$seen_file"
     rm -rf "$PROFILE_DIR/$slug"
-    echo "Removed profile for [$env / $account]: $PROFILE_DIR/$slug"
-    break
+    echo "Removed origin profile for [$env / $account]: $PROFILE_DIR/$slug"
   done < <(read_accounts)
+
+  rm -f "$seen_file"
 
   if [[ "$found" -eq 0 ]]; then
     echo "No environment/account matched: $target" >&2

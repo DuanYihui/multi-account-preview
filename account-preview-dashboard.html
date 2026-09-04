@@ -271,7 +271,7 @@
     <header>
       <section>
         <h1>多套账号预览工作台</h1>
-        <p class="lead">每个环境账号共用一个独立 Chrome profile。同一账号里的移动端和 Web 端共享 Cookie；不同账号之间互相隔离。</p>
+        <p class="lead">Chrome profile 按环境账号和页面来源隔离。同一协议、域名和端口共享 Cookie；端口不同互相隔离。</p>
       </section>
       <aside class="quick-card">
         <strong>最短启动命令</strong>
@@ -289,11 +289,11 @@ tools/multi-account-preview/preview-accounts.sh start</code>
         </div>
         <div class="hint">
           <span class="dot"></span>
-        <p>把环境、账号、页面名、页面地址和窗口位置填进去。同一个环境账号会共用同一份 Cookie。</p>
+        <p>把环境、账号、页面名、页面地址和窗口位置填进去。工具会按账号和页面来源保存登录状态。</p>
         </div>
         <div class="hint">
           <span class="dot"></span>
-        <p>执行 <b>start</b>。第一次在某个账号的移动端登录后，同账号 Web 端就能按浏览器规则读取可共享的 Cookie。</p>
+        <p>执行 <b>start</b>。同账号且同一来源的窗口可共享 Cookie；不同端口的窗口需要分别登录。</p>
         </div>
         <div class="actions">
           <button id="copyInit">复制初始化命令</button>

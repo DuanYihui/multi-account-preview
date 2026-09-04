@@ -25,7 +25,9 @@ contextBridge.exposeInMainWorld('accountPreviewShell', {
     ipcRenderer.on('account-edit-request', (_event, accountName) => callback(accountName));
   },
   focusPage: (page) => ipcRenderer.invoke('focus-page', page),
+  showPageMenu: (page) => ipcRenderer.invoke('show-page-menu', page),
   renamePage: (oldName, newName) => ipcRenderer.invoke('rename-page', oldName, newName),
+  reorderPages: (pageNames) => ipcRenderer.invoke('reorder-pages', pageNames),
   setMobileMetrics: (page, metrics) => ipcRenderer.invoke('mobile-metrics', page, metrics),
   closePopupPage: (page) => ipcRenderer.invoke('close-popup-page', page),
   overview: () => ipcRenderer.invoke('overview'),
@@ -34,5 +36,7 @@ contextBridge.exposeInMainWorld('accountPreviewShell', {
   setCamera: (camera) => ipcRenderer.invoke('canvas-camera', camera),
   setDevtoolsWidth: (width) => ipcRenderer.invoke('devtools-width', width),
   showZoomMenu: () => ipcRenderer.invoke('show-zoom-menu'),
+  openPageSearch: () => ipcRenderer.invoke('page-search-open'),
+  navigateToUrl: (url) => ipcRenderer.invoke('navigate-to-url', url),
   nav: (action) => ipcRenderer.invoke('nav', action)
 });
