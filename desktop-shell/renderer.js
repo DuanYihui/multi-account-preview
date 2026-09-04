@@ -705,12 +705,17 @@ function normalizeDisplayUrl(url) {
 }
 
 function syncAddressBar(selectedAccount) {
-  const focusedPage = selectedAccount?.pages?.find((page) => page.page === state.focusedPage);
-  const url = state.statuses?.[state.focusedPage]?.url || focusedPage?.url || '';
+  const focusedPage = selectedAccount?.pages?.find((page) => page.page === state.focusedPage)
+    || selectedAccount?.pages?.find((page) => page.enabled);
+  const url = state.statuses?.[focusedPage?.page]?.url || focusedPage?.url || '';
   currentUrl.disabled = !url;
   if (document.activeElement !== currentUrl) currentUrl.value = url;
 }
 
+function currentSelectedAccount() {
+  return (state?.environments || []).find((env) => env.env === state.selectedEnv)
+    ?.accounts?.find((account) => account.account === state.selectedAccount);
+}
 
 function escapeHtml(value) {
   return String(value ?? '')
@@ -728,6 +733,16 @@ document.querySelector('#home').addEventListener('click', () => window.accountPr
 document.querySelector('#overview').addEventListener('click', () => window.accountPreviewShell.overview());
 document.querySelector('#devtools').addEventListener('click', () => window.accountPreviewShell.nav('devtools'));
 toggleSidebar.addEventListener('click', () => window.accountPreviewShell.toggleSidebar());
+currentUrl.addEventListener('focus', () => currentUrl.select());
+currentUrl.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape') {
+    event.preventDefault();
+    event.stopPropagation();
+    currentUrl.setCustomValidity('');
+    currentUrl.blur();
+    syncAddressBar(currentSelectedAccount());
+  }
+});
 addressBar.addEventListener('submit', async (event) => {
   event.preventDefault();
   const url = currentUrl.value.trim();
@@ -1215,6 +1230,12 @@ canvasSurface.addEventListener('pointerup', (event) => {
 });
 
 window.addEventListener('keydown', (event) => {
+  if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'l') {
+    event.preventDefault();
+    currentUrl.focus();
+    currentUrl.select();
+    return;
+  }
   if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'f') {
     event.preventDefault();
     window.accountPreviewShell.openPageSearch();

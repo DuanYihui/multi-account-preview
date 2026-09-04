@@ -2284,7 +2284,7 @@ function activeView() {
   return null;
 }
 
-function navigateActiveView(rawUrl) {
+async function navigateActiveView(rawUrl) {
   const view = activeView();
   if (!view || view.webContents.isDestroyed()) throw new Error('当前没有可导航的窗口');
   let url;
@@ -2293,10 +2293,22 @@ function navigateActiveView(rawUrl) {
   } catch (_error) {
     throw new Error('请输入有效的网页地址');
   }
+  if (!url) throw new Error('请输入网页地址');
   const parsed = new URL(url);
   if (!['http:', 'https:'].includes(parsed.protocol)) throw new Error('仅支持 HTTP 或 HTTPS 地址');
-  view.webContents.loadURL(parsed.toString()).catch(() => {});
-  return { url: parsed.toString() };
+  const normalizedUrl = parsed.toString();
+  shellState.statuses[view.cacheKey] = {
+    ...(shellState.statuses[view.cacheKey] || {}),
+    url: normalizedUrl,
+    loading: true
+  };
+  emitState();
+  try {
+    await view.webContents.loadURL(normalizedUrl);
+    return { url: normalizedUrl };
+  } catch (_error) {
+    throw new Error('地址无法打开，请检查后重试');
+  }
 }
 
 function findInActivePage(text, options = {}) {
